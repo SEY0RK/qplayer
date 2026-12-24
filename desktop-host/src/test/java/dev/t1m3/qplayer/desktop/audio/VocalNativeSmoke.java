@@ -15,8 +15,11 @@ public final class VocalNativeSmoke {
     private VocalNativeSmoke() { }
 
     public static void main(String[] args) {
-        File dir = new File(args.length > 0 ? args[0] : "desktop-host/native");
-        if (!VocalRemovalProcessor.ensureLoaded(dir)) {
+        File dir = new File(args.length > 0 ? args[0] : "desktop-host/native").getAbsoluteFile();
+        System.out.println("smoke: native dir = " + dir); System.out.flush();
+        boolean loaded = VocalRemovalProcessor.ensureLoaded(dir);
+        System.out.println("smoke: native loaded = " + loaded); System.out.flush();
+        if (!loaded) {
             throw new IllegalStateException("native library load failed from " + dir);
         }
         File model = new File(dir, "vocal_separation_core.bin");
@@ -25,10 +28,13 @@ public final class VocalNativeSmoke {
         }
         VocalDelayStage stage = new VocalDelayStage(model.getAbsolutePath());
         try {
+            System.out.println("smoke: prewarm (loading model)"); System.out.flush();
             if (!stage.prewarm(2)) {
                 throw new IllegalStateException("separator engine not ready");
             }
+            System.out.println("smoke: engine ready, measuring delay"); System.out.flush();
             int delayMs = stage.measureDelayMs();
+            System.out.println("smoke: measured delay = " + delayMs); System.out.flush();
             if (delayMs < VocalDelayStage.MIN_DELAY_MS || delayMs > VocalDelayStage.MAX_DELAY_MS) {
                 throw new IllegalStateException("measured delay out of range: " + delayMs);
             }

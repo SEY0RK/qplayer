@@ -189,8 +189,15 @@ jobs:
           OUT="$(cygpath -m "$PWD/desktop-host/target/smoke")"
           javac -encoding UTF-8 -cp "$PC_JAR" -d "$OUT" \
             desktop-host/src/test/java/dev/t1m3/qplayer/desktop/audio/VocalNativeSmoke.java
+          set +e
           java -cp "$PC_JAR;$OUT" \
             dev.t1m3.qplayer.desktop.audio.VocalNativeSmoke desktop-host/native
+          rc=$?
+          if [ -f hs_err_pid*.log ]; then
+            echo "===== JVM crash log ====="
+            head -120 hs_err_pid*.log
+          fi
+          exit $rc
       - name: 构建 Windows JVM 便携版 zip（不含 data 目录）
         run: ./.github/scripts/package-jvm-portable.ps1 -AppVersion "${{ inputs.version || '2.1.1' }}"
       - name: 校验 zip 内容与 cfg 编码
