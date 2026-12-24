@@ -5,6 +5,8 @@ import androidx.media3.common.audio.AudioProcessor;
 
 import android.util.Log;
 
+import dev.t1m3.qplayer.audio.vocal.StreamingSeparator;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;

@@ -1,31 +1,77 @@
 package com.example.media.audio;
 
+import java.io.File;
 import java.nio.ByteBuffer;
 
 /**
  * JNI symbol host for the Transpose native vocal-removal library (GPL-3.0).
  *
- * <p>The native .so built from joh9911/Transpose exports symbols named after this
- * exact class, e.g. {@code Java_com_example_media_audio_VocalRemovalProcessor_nativeInitStft}.
- * Declaring the native methods here (with this FQCN) lets us reuse the C++
- * unchanged. The methods are package-private statics; the C++ ignores the
- * jobject/jclass second parameter, so static declarations link fine.
+ * <p>The native library exports symbols named after this exact class, e.g.
+ * {@code Java_com_example_media_audio_VocalRemovalProcessor_nativeInitStft}.
+ * Keeping the class in {@code player-core} (same package name) lets both the
+ * Android shell and the desktop host reuse the unmodified C++ source.
  *
- * <p>All high-level logic lives in {@code dev.t1m3.qplayer.audio.vocal.TransposeNative}.
+ * <p>Android loads the library from the APK's native library directory via
+ * {@link System#loadLibrary(String)}. On Windows the DLLs live in a directory
+ * next to the application jar, so {@link #ensureLoaded(File)} loads
+ * {@code onnxruntime.dll} and {@code vocal_removal_native.dll} by absolute path.
  */
 public final class VocalRemovalProcessor {
 
     private VocalRemovalProcessor() { }
 
+    private static volatile boolean loaded;
+
+    /** True when the native library was loaded by the default class-loader path. */
     public static final boolean LIB_AVAILABLE = loadNative();
 
     private static boolean loadNative() {
         try {
             System.loadLibrary("vocal_removal_native");
+            loaded = true;
             return true;
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * Explicit load for desktop hosts. Loads {@code onnxruntime.dll} first (when
+     * present) so the JNI library's import resolves without relying on PATH.
+     *
+     * @param dir directory containing the two DLLs (a {@code build/} subdirectory
+     *            is also accepted for development builds)
+     * @return true when the JNI library is loaded
+     */
+    public static synchronized boolean ensureLoaded(File dir) {
+        if (loaded) return true;
+        if (dir == null) return false;
+        File dllDir = dir;
+        if (!new File(dllDir, "vocal_removal_native.dll").isFile()) {
+            File build = new File(dir, "build");
+            if (new File(build, "vocal_removal_native.dll").isFile()) dllDir = build;
+        }
+        File lib = new File(dllDir, "vocal_removal_native.dll");
+        if (!lib.isFile()) return false;
+        try {
+            File ort = new File(dllDir, "onnxruntime.dll");
+            if (ort.isFile()) {
+                try {
+                    System.load(ort.getAbsolutePath());
+                } catch (Throwable ignored) {
+                    // Already loaded by another caller, or resolved from the JNI DLL directory.
+                }
+            }
+            System.load(lib.getAbsolutePath());
+            loaded = true;
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean isLoaded() {
+        return loaded;
     }
 
     public static long initStft(int sr, int fft, int hop, int dim) { return nativeInitStft(sr, fft, hop, dim); }
