@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-REF = "66d5be6eea3d6e4565a9a391a06cf214a89afdcc"  # pinned so upstream changes cannot break the build
+REF = "7aab494985204969b90e29e5ffa0868dfd0009cc"  # pinned so upstream changes cannot break the build
 RAW = "https://raw.githubusercontent.com/joh9911/Transpose/%s/" % REF
 APP = "android-shell/app/src/main"
 

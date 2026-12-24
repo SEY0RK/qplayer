@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-REF = "66d5be6eea3d6e4565a9a391a06cf214a89afdcc"  # pinned so upstream changes cannot break the Windows build
+REF = "7aab494985204969b90e29e5ffa0868dfd0009cc"  # pinned so upstream changes cannot break the Windows build
 RAW = "https://raw.githubusercontent.com/joh9911/Transpose/%s/" % REF
 ORT_VERSION = "1.21.0"
 ORT_ZIP = "onnxruntime-win-x64-%s.zip" % ORT_VERSION
