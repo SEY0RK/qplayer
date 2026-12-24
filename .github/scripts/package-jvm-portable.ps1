@@ -24,6 +24,19 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item $jar.FullName (Join-Path $stage "qplayer.jar")
 Copy-Item (Join-Path $T "lib") (Join-Path $stage "lib") -Recurse
 
+Write-Host "=== 2b. Stage vocal separation runtime (app/vocal) ==="
+$vocalStage = Join-Path $stage "vocal"
+New-Item -ItemType Directory -Force -Path $vocalStage | Out-Null
+$vocalFiles = @(
+  (Join-Path $Repo "desktop-host/native/build/vocal_removal_native.dll"),
+  (Join-Path $Repo "desktop-host/native/build/onnxruntime.dll"),
+  (Join-Path $Repo "desktop-host/native/vocal_separation_core.bin")
+)
+foreach ($vf in $vocalFiles) {
+  if (-not (Test-Path $vf)) { throw "missing vocal runtime file: $vf" }
+  Copy-Item $vf (Join-Path $vocalStage (Split-Path $vf -Leaf)) -Force
+}
+
 Write-Host "=== 3. jlink runtime (JDK 21, jdk.httpserver included) ==="
 $runtime = Join-Path $T "jlink-runtime"
 if (Test-Path $runtime) { Remove-Item $runtime -Recurse -Force }
@@ -51,13 +64,16 @@ Write-Host "=== 5. Inject -Dqplayer.data.dir (no BOM) ==="
 $cfg = Join-Path $out "app/qplayer.cfg"
 if (-not (Test-Path $cfg)) { $cfg = Join-Path $out "app/QPlayer.cfg" }
 if (-not (Test-Path $cfg)) { throw "jpackage cfg not found" }
-$lines = Get-Content $cfg | Where-Object { $_ -notmatch 'qplayer.data.dir' }
+$lines = Get-Content $cfg | Where-Object { $_ -notmatch 'qplayer.data.dir' -and $_ -notmatch 'qplayer.vocal.dir' }
 $final = New-Object System.Collections.Generic.List[string]
 $inJavaOptions = $false
 foreach ($line in $lines) {
     if ($line -match '^\[(.*)\]') { $inJavaOptions = ($Matches[1] -eq 'JavaOptions') }
     $final.Add($line)
-    if ($inJavaOptions -and $line -match '^\[JavaOptions\]') { $final.Add('java-options=-Dqplayer.data.dir=$APPDIR/../data') }
+    if ($inJavaOptions -and $line -match '^\[JavaOptions\]') {
+        $final.Add('java-options=-Dqplayer.data.dir=$APPDIR/../data')
+        $final.Add('java-options=-Dqplayer.vocal.dir=$APPDIR/vocal')
+    }
 }
 # Drop the text-debug switch so the app does not keep writing local log files.
 $clean = @($final | Where-Object { $_ -notmatch 'qplayer\.text\.debug' })

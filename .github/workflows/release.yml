@@ -1,18 +1,16 @@
 name: 构建 QPlayer 安装包
-# Builds the two installable packages, keeps them as workflow artifacts, and
-# publishes them as a GitHub Release asset set.
+# 只构建并上传 Actions artifact，不自动创建或更新 Release。
+# 用户实机验收通过后，再由「发布已验收的构建到 Release」工作流发布。
 #
-# Trigger: Actions -> release -> Run workflow -> pick branch `master`.
-# The version input becomes both the release tag and title.
-# (The upstream `release.yml` on the default branch registers the workflow path;
-# this file replaces its behaviour when the run targets master.)
+# 触发：Actions → 构建 QPlayer 安装包 → Run workflow → 选择分支。
+# version 用于 Windows 便携版文件名与构建标题；note 是本次改动的中文一句话。
 on:
   workflow_dispatch:
     inputs:
       version:
         description: '版本标识（用于 Windows 便携版文件名和构建标题，例如 2.1.1）'
         required: false
-        default: '2.1.1-local.1'
+        default: '2.1.1'
       note:
         description: '本次改了什么（中文一句话，会显示在构建标题里）'
         required: false
@@ -34,9 +32,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
-      - name: IME baseline + deleted-state guard
+      - name: 校验输入法基线文件与删除态
         run: python .github/scripts/verify-ime-baseline.py
-      - name: Patched engine branch must stay pinned
+      - name: 校验补丁版输入法引擎固定版本
         run: python -c "import json; c=json.load(open('.github/ime-guard.json')); assert c['engine_ref']=='main' and c['engine_version']=='v0.2.39'; print('engine pin OK:', c['engine_repo'], c['engine_ref'])"
 
   android:
@@ -46,58 +44,58 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
-      - name: Set up Android NDK
+      - name: 检查 Android NDK
         run: |
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
           test -n "$ANDROID_NDK_HOME" && test -d "$ANDROID_NDK_HOME"
-      - name: Fetch vocal separation native assets (GPL-3.0 Transpose)
+      - name: 下载人声分离原生资源（GPL-3.0 Transpose）
         run: python .github/scripts/fetch-vocal-assets.py
-      - name: Checkout patched qml4j engine
+      - name: 检出补丁版 qml4j 引擎
         uses: actions/checkout@v4
         with:
           repository: SEY0RK/qml4j-ime
           ref: main
           token: ${{ secrets.QML4J_IME_REPO_TOKEN }}
           path: engine/qml4j-ime
-      - name: Install patched qml4j into local Maven repo
+      - name: 安装补丁版 qml4j 到本地 Maven 仓库
         run: bash .github/scripts/install-qml4j-ime.sh
-      - name: Restore self-contained signing key cache
+      - name: 恢复自包含签名密钥缓存
         id: keycache
         uses: actions/cache/restore@v4
         with:
           path: .signing
           key: qplayer-android-debug-keystore-v1
-      - name: Seed key from Secret (fail closed, never auto-generate)
+      - name: 从 Secret 播种签名密钥（取不到即失败，绝不自动生成）
         if: steps.keycache.outputs.cache-hit != 'true'
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
           EXPECT_SHA: ${{ secrets.ANDROID_DEBUG_KEYSTORE_SHA256 }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_B64:-}" ]; then echo "::error::signing key Secret unavailable - refusing to build with a new key"; exit 1; fi
+          if [ -z "${KEYSTORE_B64:-}" ]; then echo "::error::签名密钥 Secret 不可用，拒绝用新密钥构建"; exit 1; fi
           mkdir -p .signing
           printf '%s' "$KEYSTORE_B64" | base64 -d > .signing/debug.keystore
           test -s .signing/debug.keystore
           printf '{"alias":"androiddebugkey","sha256":"%s","source":"Actions Secret"}\n' "$EXPECT_SHA" > .signing/metadata.json
-      - name: Verify key material before Gradle starts
+      - name: 校验签名密钥文件
         run: |
           test -s .signing/debug.keystore
           test -s .signing/metadata.json
-      - name: Save self-contained signing cache
+      - name: 保存自包含签名密钥缓存
         if: steps.keycache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .signing
           key: qplayer-android-debug-keystore-v1
-      - name: Place debug keystore where AGP expects it
+      - name: 放置 debug keystore 到 AGP 默认位置
         run: |
           mkdir -p "$HOME/.android"
           cp .signing/debug.keystore "$HOME/.android/debug.keystore"
-      - name: Install player-core
+      - name: 安装 player-core
         run: |
           mvn -q -B -N install
           mvn -q -B -DskipTests install -f player-core/pom.xml
-      - name: Build perf APK (same package + same debug certificate)
+      - name: 构建 perf APK（固定包名与签名证书）
         env:
           QPLAYER_PERF_KEYSTORE: ${{ github.workspace }}/.signing/debug.keystore
           QPLAYER_PERF_STORE_PASSWORD: ${{ secrets.ANDROID_DEBUG_STORE_PASSWORD }}
@@ -106,16 +104,18 @@ jobs:
         run: |
           chmod +x android-shell/gradlew
           cd android-shell && ./gradlew --no-daemon :app:assemblePerf
-      - name: Assert signing certificate SHA-256
+      - name: 校验证书 SHA-256
         env:
           EXPECT_SHA: ${{ secrets.ANDROID_DEBUG_KEYSTORE_SHA256 }}
         run: bash .github/scripts/assert-android-signature.sh android-shell/app/build/outputs/apk/perf/app-perf.apk "$EXPECT_SHA"
-      - name: Stage APK
+      - name: 整理 APK 产物
         run: |
           mkdir -p out
           cp android-shell/app/build/outputs/apk/perf/app-perf.apk out/QPlayer-android-perf.apk
       - uses: actions/upload-artifact@v4
-        with: { name: QPlayer-android, path: out/* }
+        with:
+          name: QPlayer-安卓-${{ inputs.version || '2.1.1' }}-构建${{ github.run_number }}
+          path: out/*
 
   windows-portable:
     needs: ime-guard
@@ -126,83 +126,93 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
-      - name: Set up Windows C++ toolchain
+      - name: 配置 Windows C++ 工具链
         uses: ilammy/msvc-dev-cmd@v1
         with: { arch: x64 }
-      # --- vocal separation native (x64) -------------------------------------
-      # Fetches Transpose's JNI source and pins ONNX Runtime 1.21.x (the upstream
-      # header declares ORT_API_VERSION 21). Android-only includes are satisfied by
-      # desktop-host/native/compat, so the upstream .cpp stays unpatched.
-      - name: Cache ONNX Runtime x64
+      # --- 人声分离原生库（x64） ---------------------------------------------
+      # 下载 Transpose 的 JNI 源码并固定 ONNX Runtime 1.21.x（上游头文件声明
+      # ORT_API_VERSION 21）。Android 专用 include 由 desktop-host/native/compat
+      # 满足，上游 .cpp 保持原样。
+      - name: 缓存 ONNX Runtime x64
         uses: actions/cache@v4
         with:
           path: desktop-host/native/ort
           key: onnxruntime-win-x64-1.21.0
-      - name: Fetch vocal native assets + ONNX Runtime x64
+      - name: 缓存人声分离模型
+        uses: actions/cache@v4
+        with:
+          path: desktop-host/native/vocal_separation_core.bin
+          key: vocal-separation-core-v1
+      - name: 下载人声分离原生源码、ONNX Runtime 与模型
         run: python .github/scripts/prepare-vocal-windows.py
-      - name: Build vocal_removal_native.dll
+      - name: 编译 vocal_removal_native.dll
         shell: pwsh
         run: |
           cmake -S desktop-host/native -B desktop-host/native/build -G Ninja `
                 -DCMAKE_BUILD_TYPE=Release `
                 -DORT_DIR="$env:GITHUB_WORKSPACE/desktop-host/native/ort"
-          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+          if ($LASTEXITCODE -ne 0) { throw "cmake 配置失败" }
           cmake --build desktop-host/native/build
-          if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
+          if ($LASTEXITCODE -ne 0) { throw "cmake 编译失败" }
           Get-ChildItem desktop-host/native/build -Filter *.dll |
             Select-Object Name, Length | Format-Table -AutoSize
-      - uses: actions/upload-artifact@v4
-        with:
-          name: QPlayer-vocal-native-win-x64
-          path: desktop-host/native/build/*.dll
-          if-no-files-found: error
-      - name: Install WebView2 build SDK
+      - name: 安装 WebView2 构建 SDK
         shell: pwsh
         run: |
           $sdkRoot = "$env:RUNNER_TEMP\webview2-sdk"
           nuget install Microsoft.Web.WebView2 -Version 1.0.2592.51 -OutputDirectory $sdkRoot -NonInteractive -Source https://api.nuget.org/v3/index.json
-          if ($LASTEXITCODE -ne 0) { throw "WebView2 SDK download failed" }
+          if ($LASTEXITCODE -ne 0) { throw "WebView2 SDK 下载失败" }
           "WEBVIEW2_SDK=$sdkRoot\Microsoft.Web.WebView2.1.0.2592.51" >> $env:GITHUB_ENV
           "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
           "CXX=cl.exe" >> $env:GITHUB_ENV
-      - name: Checkout patched qml4j engine
+      - name: 检出补丁版 qml4j 引擎
         uses: actions/checkout@v4
         with:
           repository: SEY0RK/qml4j-ime
           ref: main
           token: ${{ secrets.QML4J_IME_REPO_TOKEN }}
           path: engine/qml4j-ime
-      - name: Install patched qml4j into local Maven repo
+      - name: 安装补丁版 qml4j 到本地 Maven 仓库
         shell: bash
         run: bash .github/scripts/install-qml4j-ime.sh
-      - name: Install Maven reactor prerequisites
+      - name: 安装 Maven 构建前置模块
         shell: bash
         run: |
           mvn -q -B -N install
           mvn -q -B -DskipTests install -f player-core/pom.xml
           mvn -q -B -DskipTests install -f qml-aot-tool/pom.xml
-      - name: Build JVM portable zip (no data dir)
-        run: ./.github/scripts/package-jvm-portable.ps1 -AppVersion "${{ inputs.version || github.ref_name }}"
-      - name: Verify zip contents and cfg encoding
+      - name: 人声分离原生库与固定延迟阶段冒烟测试
+        shell: bash
+        run: |
+          mkdir -p desktop-host/target/smoke
+          PC_JAR="$(cygpath -m "$HOME/.m2/repository/dev/t1m3/qplayer/player-core/0.1.0-SNAPSHOT/player-core-0.1.0-SNAPSHOT.jar")"
+          OUT="$(cygpath -m "$PWD/desktop-host/target/smoke")"
+          javac -encoding UTF-8 -cp "$PC_JAR" -d "$OUT" \
+            desktop-host/src/test/java/dev/t1m3/qplayer/desktop/audio/VocalNativeSmoke.java
+          java -cp "$PC_JAR;$OUT" \
+            dev.t1m3.qplayer.desktop.audio.VocalNativeSmoke desktop-host/native
+      - name: 构建 Windows JVM 便携版 zip（不含 data 目录）
+        run: ./.github/scripts/package-jvm-portable.ps1 -AppVersion "${{ inputs.version || '2.1.1' }}"
+      - name: 校验 zip 内容与 cfg 编码
         run: ./.github/scripts/verify-cfg-no-bom.ps1
-      - name: Verify jar consistency
+      - name: 校验 jar 一致性
         run: python .github/scripts/verify-jar-consistency.py
       - uses: actions/upload-artifact@v4
         with:
-          name: QPlayer-windows-jvm-portable
+          name: QPlayer-Windows便携版-${{ inputs.version || '2.1.1' }}-构建${{ github.run_number }}
           path: desktop-host/target/QPlayer-windows-x64-portable.zip
 
   bundle:
-    # One artifact with both packages, so a single download is enough.
+    # 汇总两个平台的安装包到一个 artifact，方便实机验证时一次下载。
     needs: [android, windows-portable]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
-      - name: Verify both packages are present and non-trivial
+      - name: 校验两个平台安装包均已生成
         run: python .github/scripts/verify-release-assets.py dist
       - uses: actions/upload-artifact@v4
         with:
-          name: QPlayer-local-build
+          name: QPlayer-整包-${{ inputs.version || '2.1.1' }}-构建${{ github.run_number }}
           path: dist/*

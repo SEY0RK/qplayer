@@ -73,11 +73,11 @@ jobs:
           set -euo pipefail
           mkdir -p dist release
           ART_JSON=$(gh api "/repos/$REPO/actions/runs/$RUN_ID/artifacts")
-          ART_ID=$(echo "$ART_JSON" | jq -r '.artifacts[] | select(.expired == false and .name == "QPlayer-local-build") | .id' | head -1)
+          ART_ID=$(echo "$ART_JSON" | jq -r '.artifacts[] | select(.expired == false and (.name | startswith("QPlayer-整包"))) | .id' | head -1)
           if [ -z "$ART_ID" ]; then
-            ART_ID=$(echo "$ART_JSON" | jq -r '.artifacts[] | select(.expired == false) | .id' | head -1)
+            ART_ID=$(echo "$ART_JSON" | jq -r '.artifacts[] | select(.expired == false and .name == "QPlayer-local-build") | .id' | head -1)
           fi
-          test -n "$ART_ID" || { echo "::error::运行 #$RUN_ID 里没有未过期的构建产物"; exit 1; }
+          test -n "$ART_ID" || { echo "::error::运行 #$RUN_ID 里没有未过期的整包构建产物"; exit 1; }
           echo "下载产物 ID=$ART_ID"
           curl -fL --retry 5 --retry-delay 5 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/artifacts/$ART_ID/zip" -o artifact.zip
           unzip -o artifact.zip -d dist
@@ -135,8 +135,7 @@ jobs:
             echo "## 安装说明"
             echo ""
             echo "- Android：安装 \`QPlayer-android-perf.apk\`（perf 版，签名与之前构建一致）。"
-            echo "- Windows：解压 \`QPlayer-windows-x64-portable.zip\` 即用，不带 \`data\` 目录。"
-            echo "- Windows 端需要人声分离时，把 \`onnxruntime.dll\` 和 \`vocal_removal_native.dll\` 放到程序目录。"
+            echo "- Windows：解压 \`QPlayer-windows-x64-portable.zip\` 即用，不带 \`data\` 目录；人声分离所需的原生库与模型已内置在 \`app/vocal/\`。"
             echo "- 平台歌单仍走各自平台账号；设备同步只合并本地歌单（单向）。"
             echo ""
             echo "## 验证信息"

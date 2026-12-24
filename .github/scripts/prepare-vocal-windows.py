@@ -41,6 +41,11 @@ FILES = [
      NATIVE + "/third_party/onnxruntime/headers/onnxruntime_c_api.h", 100_000),
 ]
 
+# Model weights shipped inside the Windows portable package (app/vocal/).
+MODEL_SRC = "media/src/main/assets/vocal_separation_core.bin"
+MODEL_DST = NATIVE + "/vocal_separation_core.bin"
+MODEL_MIN = 29_000_000
+
 
 def fetch(url, dst, minimum=1):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -124,6 +129,12 @@ def main():
 
     patch_for_windows(NATIVE + "/VocalRemovalNative.cpp")
 
+    if os.path.isfile(MODEL_DST) and os.path.getsize(MODEL_DST) >= MODEL_MIN:
+        print("model already present, skipping:", MODEL_DST)
+    else:
+        print("fetch", MODEL_SRC)
+        fetch(RAW + MODEL_SRC, MODEL_DST, MODEL_MIN)
+
     ort_dir = NATIVE + "/ort"
     marker = ort_dir + "/include/onnxruntime_c_api.h"
     if os.path.isfile(marker):
@@ -150,7 +161,8 @@ def main():
 
     for required in (ort_dir + "/include/onnxruntime_c_api.h",
                      ort_dir + "/lib/onnxruntime.lib",
-                     ort_dir + "/lib/onnxruntime.dll"):
+                     ort_dir + "/lib/onnxruntime.dll",
+                     MODEL_DST):
         if not os.path.isfile(required):
             raise RuntimeError("missing after unpack: " + required)
     print("ORT layout OK")
