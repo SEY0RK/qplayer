@@ -192,7 +192,7 @@ Item {
                 anchors.right: parent.right
                 anchors.rightMargin: Ui.space4
                 text: player.vocalOn
-                      ? "拖动调节伴奏与人声比例；开启或跳转后约 1.5 秒生效"
+                      ? "拖动调节伴奏与人声比例；开启或跳转后约 1～2 秒生效"
                       : "打开开关后按比例分离；关闭时输出原声"
                 color: Ui.textTertiary
                 font.pixelSize: Ui.textCaption

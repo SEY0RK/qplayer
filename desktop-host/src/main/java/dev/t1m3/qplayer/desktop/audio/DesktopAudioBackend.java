@@ -1,6 +1,11 @@
 package dev.t1m3.qplayer.desktop.audio;
 
+import com.example.media.audio.VocalRemovalProcessor;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.t1m3.qplayer.audio.AudioBackend;
+import dev.t1m3.qplayer.audio.vocal.VocalDelayStage;
+import dev.t1m3.qplayer.store.AppDirs;
 import dev.t1m3.qplayer.util.Logger;
 import org.lwjgl.openal.AL;
 import org.lwjgl.openal.ALC;
@@ -8,8 +13,11 @@ import org.lwjgl.openal.ALCCapabilities;
 import org.lwjgl.openal.SOFTReopenDevice;
 import org.lwjgl.system.MemoryUtil;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.IntBuffer;
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -91,7 +99,7 @@ public final class DesktopAudioBackend implements AudioBackend {
     private String lastDefaultDevice = "";
     private long lastDeviceCheckNanos;
     private ByteBuffer nativeChunk;
-    private final byte[] stagingChunk = new byte[CHUNK_BYTES];
+    private byte[] stagingChunk = new byte[64 * 1024];
     private final ArrayDeque<Integer> queuedFrames = new ArrayDeque<>();
     /** OpenAL buffers waiting to be filled. Starved fills leave them here
      *  instead of treating a network hiccup as end-of-track. */
@@ -100,6 +108,28 @@ public final class DesktopAudioBackend implements AudioBackend {
     private long framesSinceBase = 0L;
     private volatile String cachePendingPath;
     private volatile String cacheCompletePath;
+
+    // ---- vocal separation (fixed-delay stage) ------------------------------
+    private static final String KEY_DELAY_MS = "delay_ms_v1";
+    private static final String VOCAL_CONFIG_NAME = "vocal-delay.json";
+    private volatile VocalDelayStage vocalStage;
+    private volatile File vocalConfigFile;
+    private volatile boolean vocalAvailable;
+    private volatile boolean vocalOn;
+    private volatile boolean vocalFailed;
+    private volatile int vocalMixPercent = 50;
+    private volatile int vocalDelayMs = VocalDelayStage.DEFAULT_DELAY_MS;
+    private final AtomicBoolean vocalMeasureRequested = new AtomicBoolean(false);
+    private int sourceSampleRate = 44100;
+    private PcmResampler resampler;
+    private short[] pcmShortIn = new short[0];
+    private short[] pcmShortOut = new short[0];
+    private boolean stageTailPending;
+    private final short[] drainScratch = new short[8192 * 2];
+
+    public DesktopAudioBackend() {
+        initVocal();
+    }
 
     @Override
     public void play(String src, long startMs) {
@@ -329,10 +359,11 @@ public final class DesktopAudioBackend implements AudioBackend {
         feedLastSwitchMs = 0L;
         feedRevision = openRevision;
         try {
-            sampleRate = pcm.sampleRate();
+            sourceSampleRate = pcm.sampleRate();
             channels = Math.max(1, Math.min(2, pcm.channels()));
             alFormat = channels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
             durationMs = pcm.durationMs();
+            configureVocalForTrack();
 
             seekBaseMs = startMs > 0 ? pcm.seek(startMs) : 0L;
             long tPrime0 = System.currentTimeMillis();
@@ -360,10 +391,19 @@ public final class DesktopAudioBackend implements AudioBackend {
                 if (seek >= 0L || outputNeedsReprime) {
                     // A disconnected source reports all queued buffers as processed.
                     // Discard that queue and resume from the last published position.
+                    resetStageForSeek(pcm);
                     seekBaseMs = pcm.seek(seek >= 0L ? seek : positionMs);
                     draining = !primeFromCurrent(pcm);
                     outputNeedsReprime = false;
                     startPending = true;
+                }
+
+                if (vocalMeasureRequested.compareAndSet(true, false)) {
+                    boolean measurePrimed = handleVocalMeasure(pcm);
+                    draining = !measurePrimed;
+                    stageTailPending = draining && vocalStage != null && vocalStage.isEngaged();
+                    startPending = true;
+                    continue;
                 }
 
                 alSourcef(sourceId, AL_GAIN, volume);
@@ -394,7 +434,11 @@ public final class DesktopAudioBackend implements AudioBackend {
                     if (frames != null) framesSinceBase += frames;
                     idleBuffers.addLast(buf);
                 }
-                if (!draining) draining = !fillIdleBuffers(pcm);
+                if (!draining) {
+                    draining = !fillIdleBuffers(pcm);
+                    if (draining) stageTailPending = vocalStage != null && vocalStage.isEngaged();
+                }
+                if (draining && stageTailPending) fillStageTail();
 
                 int queued = alGetSourcei(sourceId, AL_BUFFERS_QUEUED);
                 PcmSource switched = maybeSwitchFeed(pcm, queued);
@@ -404,7 +448,7 @@ public final class DesktopAudioBackend implements AudioBackend {
                 }
                 if (!isOutputConnected()) continue;
                 int state = alGetSourcei(sourceId, AL_SOURCE_STATE);
-                if (draining && queued == 0) {
+                if (draining && queued == 0 && !stageTailPending) {
                     publishPosition(openRevision);
                     return true; // natural end of track
                 }
@@ -521,11 +565,15 @@ public final class DesktopAudioBackend implements AudioBackend {
         if (previous instanceof Mp3PcmSource oldMp3 && pcm instanceof Mp3PcmSource newMp3) {
             newMp3.reuseSeekIndex(oldMp3);
         }
-        sampleRate = pcm.sampleRate();
+        sourceSampleRate = pcm.sampleRate();
         channels = Math.max(1, Math.min(2, pcm.channels()));
         alFormat = channels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
         long reported = pcm.durationMs();
         if (reported > 0) durationMs = reported;
+        configureVocalForTrack();
+        VocalDelayStage st = vocalStage;
+        if (st != null && st.isEngaged()) st.flush();
+        stageTailPending = false;
         seekBaseMs = posMs > 0 ? pcm.seek(posMs) : 0L;
         boolean primed = primeFromCurrent(pcm);
         if (playing.get() && primed) alSourcePlay(sourceId);
@@ -573,22 +621,371 @@ public final class DesktopAudioBackend implements AudioBackend {
      *  caught up yet (caller must retry, not treat as end of track). */
     private int decodeInto(PcmSource pcm, int buf) throws Exception {
         int frameBytes = channels * 2;
-        int want = CHUNK_BYTES - (CHUNK_BYTES % frameBytes);
-        if (!pcm.hasBuffered(Math.max(frameBytes, want / 4))) return -1;
+        VocalDelayStage stage = vocalStage;
+        boolean useStage = stage != null && stage.isEngaged();
+
+        if (!useStage) {
+            int want = CHUNK_BYTES - (CHUNK_BYTES % frameBytes);
+            int got = readPcm(pcm, want);
+            if (got < 0) return -1;
+            if (got == 0) return 0;
+            nativeChunk.clear();
+            nativeChunk.put(stagingChunk, 0, got).flip();
+            alBufferData(buf, alFormat, nativeChunk, sampleRate);
+            return got / frameBytes;
+        }
+
+        int targetOutFrames = CHUNK_BYTES / frameBytes;
+        // Priming may discard several chunks (the delay window fills before the first
+        // real frame is emitted), so keep decoding until the stage is primed or the
+        // source needs to wait for the network / reached EOF.
+        for (int guard = 0; guard < 128; guard++) {
+            int srcRate = sourceSampleRate;
+            int inFramesWanted = srcRate == 44100
+                    ? targetOutFrames
+                    : (int) Math.ceil(targetOutFrames * (double) srcRate / 44100.0) + 2;
+            int got = readPcm(pcm, inFramesWanted * frameBytes);
+            if (got < 0) return -1;
+            if (got == 0) return 0;
+            int framesIn = got / frameBytes;
+            int samplesIn = framesIn * channels;
+            if (pcmShortIn.length < samplesIn) pcmShortIn = new short[samplesIn];
+            for (int i = 0; i < samplesIn; i++) {
+                int lo = stagingChunk[i * 2] & 0xFF;
+                int hi = stagingChunk[i * 2 + 1] & 0xFF;
+                pcmShortIn[i] = (short) (lo | (hi << 8));
+            }
+            int framesOut;
+            short[] outShorts;
+            if (srcRate == 44100) {
+                framesOut = framesIn;
+                outShorts = pcmShortIn;
+            } else {
+                if (resampler == null) resampler = new PcmResampler(srcRate, 44100, channels);
+                int maxOut = targetOutFrames + 8;
+                if (pcmShortOut.length < maxOut * channels) pcmShortOut = new short[maxOut * channels];
+                framesOut = resampler.process(pcmShortIn, framesIn, pcmShortOut, maxOut);
+                outShorts = pcmShortOut;
+            }
+            if (framesOut <= 0) continue;
+            stage.process(outShorts, framesOut);
+            if (!stage.isPrimed()) continue; // priming silence: do not queue it
+
+            nativeChunk.clear();
+            int outSamples = framesOut * channels;
+            for (int i = 0; i < outSamples; i++) {
+                short v = outShorts[i];
+                nativeChunk.put((byte) (v & 0xFF)).put((byte) ((v >> 8) & 0xFF));
+            }
+            nativeChunk.flip();
+            alBufferData(buf, alFormat, nativeChunk, 44100);
+            return framesOut;
+        }
+        return -1;
+    }
+
+    /** Read up to {@code wantBytes} aligned PCM bytes into {@code stagingChunk}.
+     *  @return bytes read, 0 at EOF, or -1 when the remote source has not buffered enough yet. */
+    private int readPcm(PcmSource pcm, int wantBytes) throws Exception {
+        int frameBytes = channels * 2;
+        if (stagingChunk.length < wantBytes) stagingChunk = new byte[wantBytes];
+        if (!pcm.hasBuffered(Math.max(frameBytes, wantBytes / 4))) return -1;
         int got = 0;
         boolean eof = false;
-        while (got < want) {
-            int r = pcm.read(stagingChunk, got, want - got);
+        while (got < wantBytes) {
+            int r = pcm.read(stagingChunk, got, wantBytes - got);
             if (r < 0) { eof = true; break; }
             if (r == 0) break;
             got += r;
         }
         got -= got % frameBytes;
         if (got <= 0) return eof ? 0 : -1;
-        nativeChunk.clear();
-        nativeChunk.put(stagingChunk, 0, got).flip();
-        alBufferData(buf, alFormat, nativeChunk, sampleRate);
-        return got / frameBytes;
+        return got;
+    }
+
+    // ---- vocal separation helpers -----------------------------------------
+
+    private void initVocal() {
+        File dir = resolveVocalDir();
+        if (dir == null) {
+            Logger.info("vocal: runtime directory not found; feature disabled");
+            return;
+        }
+        File model = new File(dir, "vocal_separation_core.bin");
+        if (!model.isFile() || model.length() < 1_000_000L) {
+            Logger.warn("vocal: model missing at " + model);
+            return;
+        }
+        if (!VocalRemovalProcessor.ensureLoaded(dir)) {
+            Logger.warn("vocal: native library load failed from " + dir);
+            return;
+        }
+        vocalConfigFile = AppDirs.configFile(VOCAL_CONFIG_NAME).toFile();
+        VocalDelayStage stage = new VocalDelayStage(model.getAbsolutePath());
+        int saved = readSavedDelay();
+        if (saved > 0) {
+            stage.setPresetDelayMs(saved);
+            vocalDelayMs = stage.delayMs();
+            Logger.info("vocal: loaded fixed delay " + saved + "ms from " + vocalConfigFile);
+        }
+        vocalStage = stage;
+        vocalAvailable = true;
+        Logger.info("vocal: runtime ready at " + dir + " (preset=" + saved + "ms)");
+        if (saved > 0) {
+            Thread preload = new Thread(() -> {
+                try {
+                    boolean ok = stage.prewarm(2);
+                    Logger.info("vocal: preload finished ready=" + ok);
+                } catch (Throwable t) {
+                    Logger.warn("vocal: preload failed: " + t);
+                }
+            }, "qplayer-vocal-preload");
+            preload.setDaemon(true);
+            preload.start();
+        }
+    }
+
+    private static File resolveVocalDir() {
+        String prop = System.getProperty("qplayer.vocal.dir", "").trim();
+        if (!prop.isEmpty()) {
+            File d = new File(prop);
+            if (d.isDirectory()) return d;
+        }
+        try {
+            File loc = new File(DesktopAudioBackend.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI());
+            File appDir = loc.isFile() ? loc.getParentFile() : loc;
+            if (appDir != null) {
+                File d = new File(appDir, "vocal");
+                if (d.isDirectory()) return d;
+            }
+        } catch (Throwable ignored) { }
+        File dev = new File("desktop-host/native");
+        if (new File(dev, "vocal_separation_core.bin").isFile()) return dev;
+        return null;
+    }
+
+    private int readSavedDelay() {
+        try {
+            File f = vocalConfigFile;
+            if (f == null || !f.isFile()) return 0;
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            JsonObject o = JsonParser.parseString(text).getAsJsonObject();
+            if (o.has(KEY_DELAY_MS)) {
+                int ms = o.get(KEY_DELAY_MS).getAsInt();
+                if (ms >= VocalDelayStage.MIN_DELAY_MS && ms <= VocalDelayStage.MAX_DELAY_MS) return ms;
+            }
+        } catch (Throwable t) {
+            Logger.warn("vocal: read delay config failed: " + t);
+        }
+        return 0;
+    }
+
+    private void saveDelay(int ms) {
+        try {
+            File f = vocalConfigFile;
+            if (f == null) return;
+            File parent = f.getParentFile();
+            if (parent != null) parent.mkdirs();
+            JsonObject o = new JsonObject();
+            o.addProperty(KEY_DELAY_MS, ms);
+            Files.write(f.toPath(), o.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            Logger.warn("vocal: save delay config failed: " + t);
+        }
+    }
+
+    /** Prepare the stage for the current track format (called at track open / cache retune). */
+    private void configureVocalForTrack() {
+        VocalDelayStage stage = vocalStage;
+        stageTailPending = false;
+        if (stage == null) {
+            sampleRate = sourceSampleRate;
+            resampler = null;
+            return;
+        }
+        stage.configure(channels);
+        stage.setSlider(vocalMixPercent / 100f);
+        stage.setEnabled(vocalOn && stage.isEngaged());
+        if (stage.isEngaged()) {
+            if (!stage.ensureEngine()) {
+                Logger.warn("vocal: engine unavailable; falling back to original PCM");
+                stage.clearEngagement();
+                vocalFailed = true;
+                sampleRate = sourceSampleRate;
+                resampler = null;
+                return;
+            }
+            sampleRate = 44100;
+            resampler = new PcmResampler(sourceSampleRate, 44100, channels);
+        } else {
+            sampleRate = sourceSampleRate;
+            resampler = null;
+        }
+    }
+
+    /** Seek / device reprime: drop stage state tied to the old position and reset resampling. */
+    private void resetStageForSeek(PcmSource pcm) {
+        VocalDelayStage stage = vocalStage;
+        stageTailPending = false;
+        if (stage != null) {
+            if (stage.isEngaged()) stage.flush();
+            sourceSampleRate = pcm.sampleRate();
+            if (stage.isEngaged()) {
+                sampleRate = 44100;
+                resampler = new PcmResampler(sourceSampleRate, 44100, channels);
+            } else {
+                sampleRate = sourceSampleRate;
+                resampler = null;
+            }
+        } else {
+            sampleRate = pcm.sampleRate();
+            resampler = null;
+        }
+    }
+
+    /**
+     * First-ever use of separation on this device: stop output, measure three
+     * silent passes on the playback engine, derive and persist the fixed delay,
+     * then re-decode from the current content position with the new delay.
+     *
+     * @return true when the delay window is primed and content buffers are queued
+     */
+    private boolean handleVocalMeasure(PcmSource pcm) throws Exception {
+        VocalDelayStage stage = vocalStage;
+        if (stage == null) return false;
+        long resumeMs = Math.max(0L, positionMs);
+        Logger.info("vocal: first-use measurement at " + resumeMs + "ms");
+        alSourceStop(sourceId);
+        alSourcei(sourceId, AL_BUFFER, 0);
+        queuedFrames.clear();
+        idleBuffers.clear();
+        for (int b : buffers) idleBuffers.addLast(b);
+        framesSinceBase = 0L;
+
+        stage.configure(channels);
+        stage.setSlider(vocalMixPercent / 100f);
+        stage.flush();
+        stage.setEnabled(true);
+        int measured = stage.measureDelayMs();
+        boolean ok = measured > 0 && stage.isEngineReady();
+        if (ok) {
+            saveDelay(measured);
+            stage.setPresetDelayMs(measured);
+            stage.flush();
+            stage.setEnabled(true);
+            vocalDelayMs = stage.delayMs();
+            vocalFailed = false;
+            sourceSampleRate = pcm.sampleRate();
+            sampleRate = 44100;
+            resampler = new PcmResampler(sourceSampleRate, 44100, channels);
+            Logger.info("vocal: first-use delay fixed at " + measured + "ms (saved)");
+        } else {
+            vocalFailed = true;
+            stage.setEnabled(false);
+            stage.clearEngagement();
+            sourceSampleRate = pcm.sampleRate();
+            sampleRate = sourceSampleRate;
+            resampler = null;
+            Logger.warn("vocal: measurement failed; staying on original PCM");
+        }
+        seekBaseMs = pcm.seek(resumeMs);
+        stageTailPending = false;
+        return primeFromCurrent(pcm);
+    }
+
+    /** Feed the remaining delayed audio after decoder EOF into idle OpenAL buffers. */
+    private void fillStageTail() {
+        VocalDelayStage stage = vocalStage;
+        if (stage == null || !stage.isEngaged()) {
+            stageTailPending = false;
+            return;
+        }
+        int ch = channels;
+        int maxFrames = Math.min(drainScratch.length / ch, CHUNK_BYTES / (ch * 2));
+        while (!idleBuffers.isEmpty()) {
+            int frames = stage.drain(drainScratch, maxFrames);
+            if (frames <= 0) {
+                stageTailPending = false;
+                return;
+            }
+            nativeChunk.clear();
+            int samples = frames * ch;
+            for (int i = 0; i < samples; i++) {
+                short v = drainScratch[i];
+                nativeChunk.put((byte) (v & 0xFF)).put((byte) ((v >> 8) & 0xFF));
+            }
+            nativeChunk.flip();
+            int buf = idleBuffers.pollFirst();
+            alBufferData(buf, alFormat, nativeChunk, 44100);
+            alSourceQueueBuffers(sourceId, buf);
+            queuedFrames.addLast(frames);
+        }
+    }
+
+    // ---- vocal mix control -------------------------------------------------
+
+    @Override
+    public boolean supportsVocalMix() {
+        return vocalAvailable;
+    }
+
+    @Override
+    public void setVocalOn(boolean on) {
+        VocalDelayStage stage = vocalStage;
+        vocalOn = on;
+        if (stage == null) return;
+        if (!on) {
+            stage.setEnabled(false);
+            return;
+        }
+        vocalFailed = false;
+        if (stage.isEngaged()) {
+            stage.setEnabled(true);
+        } else {
+            // No fixed delay on this device yet: measure on the next audio-thread pass.
+            vocalMeasureRequested.set(true);
+        }
+    }
+
+    @Override
+    public void setVocalMix(int percent) {
+        int p = Math.max(0, Math.min(100, percent));
+        vocalMixPercent = p;
+        VocalDelayStage stage = vocalStage;
+        if (stage != null) stage.setSlider(p / 100f);
+    }
+
+    @Override
+    public int vocalState() {
+        if (!vocalAvailable) return -1;
+        if (!vocalOn) return 0;
+        if (vocalFailed) return 4;
+        VocalDelayStage stage = vocalStage;
+        if (stage == null) return 4;
+        return stage.isPrimed() ? 2 : 1;
+    }
+
+    @Override
+    public boolean vocalReady() {
+        VocalDelayStage stage = vocalStage;
+        return stage != null && stage.isPrimed();
+    }
+
+    @Override
+    public long vocalProcessedFrames() {
+        VocalDelayStage stage = vocalStage;
+        return stage == null ? 0L : stage.outputPositionFrames();
+    }
+
+    @Override
+    public long vocalFallbackFrames() {
+        VocalDelayStage stage = vocalStage;
+        return stage == null ? 0L : stage.starvedBlocks();
+    }
+
+    public int vocalDelayMs() {
+        return vocalDelayMs;
     }
 
     private void publishPosition(long expectedRevision) {
@@ -617,7 +1014,7 @@ public final class DesktopAudioBackend implements AudioBackend {
         sourceId = alGenSources();
         buffers = new int[NUM_BUFFERS];
         for (int i = 0; i < NUM_BUFFERS; i++) buffers[i] = alGenBuffers();
-        nativeChunk = MemoryUtil.memAlloc(CHUNK_BYTES);
+        nativeChunk = MemoryUtil.memAlloc(64 * 1024);
     }
 
     private boolean isOutputConnected() {
