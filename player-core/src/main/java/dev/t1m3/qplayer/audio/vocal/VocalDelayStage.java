@@ -200,7 +200,9 @@ public final class VocalDelayStage {
 
     public void setSlider(float p) {
         if (Float.isNaN(p)) p = 0.5f;
-        this.slider = Math.max(0f, Math.min(1f, p));
+        float clamped = Math.max(0f, Math.min(1f, p));
+        this.slider = clamped;
+        if (!primed) curSlider = clamped; // not emitting yet: no ramp needed
     }
 
     public boolean isPrimed() { return primed; }
@@ -252,6 +254,10 @@ public final class VocalDelayStage {
         if (!primed) {
             if (inputCursor >= delayFrames) {
                 primed = true;
+                // Nothing audible was emitted during priming, so start directly at the
+                // requested blend instead of cross-fading from dry (which would leak the
+                // other stem for the first 20 ms after every seek).
+                sepBlend = enabled ? 1f : 0f;
                 Logger.info("vocal: PRIMED in=" + inputCursor + " delay=" + delayFrames);
             } else {
                 java.util.Arrays.fill(pcm, 0, samples, (short) 0);
@@ -396,17 +402,43 @@ public final class VocalDelayStage {
         drySize -= advance;
     }
 
-    /** Seek / track switch: drop everything tied to the old position and re-base. */
-    public void flush() {
+    /**
+     * Feed pre-roll source frames (decoded slightly BEFORE the seek target) only into
+     * the separator engine, not into the dry output ring. Pair with
+     * {@link #flushWithPreroll()} so the first segment covers output frame 0 and seek
+     * never needs to fall back to dry for the initial 6656 frames.
+     */
+    public void feedPreroll(short[] pcm, int frames) {
+        if (frames <= 0) return;
+        StreamingSeparator eng = engine;
+        if (eng != null && eng.isReady()) eng.feed(pcm, 0, frames);
+    }
+
+    /** Seek / track switch without engine pre-roll. */
+    public void flush() { flushInternal(false); }
+
+    /**
+     * Seek / track switch with engine pre-roll: engine base starts at
+     * {@code -EXTRACT_OFFSET}; the caller must then feed exactly
+     * {@link StreamingSeparator#EXTRACT_OFFSET} source frames via {@link #feedPreroll}
+     * before passing post-target frames to {@link #process}.
+     */
+    public void flushWithPreroll() { flushInternal(true); }
+
+    private void flushInternal(boolean prerollBase) {
         dryRead = dryWrite = drySize = 0;
         queue.clear();
         outputCursor = 0;
         inputCursor = 0;
         primed = false;
         sepBlend = 0f;
+        curSlider = slider;
         StreamingSeparator eng = engine;
-        if (eng != null) eng.reset();
-        Logger.info("vocal: FLUSH");
+        if (eng != null) {
+            if (prerollBase) eng.resetAt(-StreamingSeparator.EXTRACT_OFFSET);
+            else eng.reset();
+        }
+        Logger.info("vocal: FLUSH" + (prerollBase ? " (preroll)" : ""));
     }
 
     public void close() {

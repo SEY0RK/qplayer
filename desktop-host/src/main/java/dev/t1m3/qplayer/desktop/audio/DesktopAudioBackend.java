@@ -4,6 +4,7 @@ import com.example.media.audio.VocalRemovalProcessor;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.t1m3.qplayer.audio.AudioBackend;
+import dev.t1m3.qplayer.audio.vocal.StreamingSeparator;
 import dev.t1m3.qplayer.audio.vocal.VocalDelayStage;
 import dev.t1m3.qplayer.store.AppDirs;
 import dev.t1m3.qplayer.util.Logger;
@@ -129,6 +130,7 @@ public final class DesktopAudioBackend implements AudioBackend {
     private short[] pcmShortIn = new short[0];
     private short[] pcmShortOut = new short[0];
     private boolean stageTailPending;
+    private long prerollFramesRemaining;
     private final short[] drainScratch = new short[8192 * 2];
 
     public DesktopAudioBackend() {
@@ -369,7 +371,7 @@ public final class DesktopAudioBackend implements AudioBackend {
             durationMs = pcm.durationMs();
             configureVocalForTrack();
 
-            seekBaseMs = startMs > 0 ? pcm.seek(startMs) : 0L;
+            seekBaseMs = positionDecoder(pcm, startMs);
             long tPrime0 = System.currentTimeMillis();
             boolean primed = primeFromCurrent(pcm);
             Logger.info("audio: timing primeFromCurrent {}ms, total open-to-play {}ms",
@@ -395,8 +397,7 @@ public final class DesktopAudioBackend implements AudioBackend {
                 if (seek >= 0L || outputNeedsReprime) {
                     // A disconnected source reports all queued buffers as processed.
                     // Discard that queue and resume from the last published position.
-                    resetStageForSeek(pcm);
-                    seekBaseMs = pcm.seek(seek >= 0L ? seek : positionMs);
+                    seekBaseMs = positionDecoder(pcm, seek >= 0L ? seek : positionMs);
                     draining = !primeFromCurrent(pcm);
                     outputNeedsReprime = false;
                     startPending = true;
@@ -575,10 +576,7 @@ public final class DesktopAudioBackend implements AudioBackend {
         long reported = pcm.durationMs();
         if (reported > 0) durationMs = reported;
         configureVocalForTrack();
-        VocalDelayStage st = vocalStage;
-        if (st != null && st.isEngaged()) st.flush();
-        stageTailPending = false;
-        seekBaseMs = posMs > 0 ? pcm.seek(posMs) : 0L;
+        seekBaseMs = positionDecoder(pcm, posMs);
         boolean primed = primeFromCurrent(pcm);
         if (playing.get() && primed) alSourcePlay(sourceId);
     }
@@ -673,6 +671,15 @@ public final class DesktopAudioBackend implements AudioBackend {
                 if (pcmShortOut.length < maxOut * channels) pcmShortOut = new short[maxOut * channels];
                 framesOut = resampler.process(pcmShortIn, framesIn, pcmShortOut, maxOut);
                 outShorts = pcmShortOut;
+            }
+            if (prerollFramesRemaining > 0) {
+                int take = (int) Math.min((long) framesOut, prerollFramesRemaining);
+                stage.feedPreroll(outShorts, take);
+                prerollFramesRemaining -= take;
+                if (take >= framesOut) continue;
+                int rem = framesOut - take;
+                System.arraycopy(outShorts, take * channels, outShorts, 0, rem * channels);
+                framesOut = rem;
             }
             if (framesOut <= 0) continue;
             stage.process(outShorts, framesOut);
@@ -831,24 +838,37 @@ public final class DesktopAudioBackend implements AudioBackend {
         }
     }
 
-    /** Seek / device reprime: drop stage state tied to the old position and reset resampling. */
-    private void resetStageForSeek(PcmSource pcm) {
+    /**
+     * Position the decoder for {@code targetMs} (content position). When separation is
+     * engaged, decode {@code EXTRACT_OFFSET} frames BEFORE the target and feed only those
+     * to the engine so its first output block covers source position 0 of the stage —
+     * playback therefore starts at exactly {@code targetMs} with pure separated audio and
+     * never leaks dry PCM from an uncovered head.
+     *
+     * @return the content position of the first frame that will be played
+     */
+    private long positionDecoder(PcmSource pcm, long targetMs) throws Exception {
         VocalDelayStage stage = vocalStage;
-        stageTailPending = false;
+        sourceSampleRate = pcm.sampleRate();
+        boolean engaged = stage != null && stage.isEngaged();
+        boolean canPreroll = engaged && targetMs >= 200 && stage.isEngineReady();
         if (stage != null) {
-            if (stage.isEngaged()) stage.flush();
-            sourceSampleRate = pcm.sampleRate();
-            if (stage.isEngaged()) {
-                sampleRate = 44100;
-                resampler = new PcmResampler(sourceSampleRate, 44100, channels);
-            } else {
-                sampleRate = sourceSampleRate;
-                resampler = null;
-            }
+            if (canPreroll) stage.flushWithPreroll();
+            else stage.flush();
+        }
+        long prerollMs = Math.round(StreamingSeparator.EXTRACT_OFFSET * 1000.0 / 44100.0); // 151 ms
+        prerollFramesRemaining = canPreroll ? StreamingSeparator.EXTRACT_OFFSET : 0;
+        long decodeStart = canPreroll ? Math.max(0L, targetMs - prerollMs) : targetMs;
+        long landed = pcm.seek(decodeStart);
+        if (engaged) {
+            sampleRate = 44100;
+            resampler = new PcmResampler(sourceSampleRate, 44100, channels);
         } else {
-            sampleRate = pcm.sampleRate();
+            sampleRate = sourceSampleRate;
             resampler = null;
         }
+        stageTailPending = false;
+        return landed + (canPreroll ? prerollMs : 0L);
     }
 
     /**
@@ -879,25 +899,16 @@ public final class DesktopAudioBackend implements AudioBackend {
         if (ok) {
             saveDelay(measured);
             stage.setPresetDelayMs(measured);
-            stage.flush();
-            stage.setEnabled(true);
             vocalDelayMs = stage.delayMs();
             vocalFailed = false;
-            sourceSampleRate = pcm.sampleRate();
-            sampleRate = 44100;
-            resampler = new PcmResampler(sourceSampleRate, 44100, channels);
             Logger.info("vocal: first-use delay fixed at " + measured + "ms (saved)");
         } else {
             vocalFailed = true;
             stage.setEnabled(false);
             stage.clearEngagement();
-            sourceSampleRate = pcm.sampleRate();
-            sampleRate = sourceSampleRate;
-            resampler = null;
             Logger.warn("vocal: measurement failed; staying on original PCM");
         }
-        seekBaseMs = pcm.seek(resumeMs);
-        stageTailPending = false;
+        seekBaseMs = positionDecoder(pcm, resumeMs);
         return primeFromCurrent(pcm);
     }
 
