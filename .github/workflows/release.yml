@@ -1,4 +1,4 @@
-name: release
+name: 构建 QPlayer 安装包
 # Builds the two installable packages, keeps them as workflow artifacts, and
 # publishes them as a GitHub Release asset set.
 #
@@ -7,23 +7,20 @@ name: release
 # (The upstream `release.yml` on the default branch registers the workflow path;
 # this file replaces its behaviour when the run targets master.)
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: Version label for this build
+        description: '版本标识（用于 Windows 便携版文件名和构建标题，例如 2.1.1）'
         required: false
         default: '2.1.1-local.1'
-      publish:
-        description: Publish the packages to GitHub Releases
-        type: boolean
-        required: false
-        default: false
-      source_run_id:
-        description: Publish artifacts from an existing run id (skips rebuilding)
+      note:
+        description: '本次改了什么（中文一句话，会显示在构建标题里）'
         required: false
         default: ''
+        type: string
+
+run-name: "QPlayer 构建 #${{ github.run_number }} · ${{ inputs.note || inputs.version || github.ref_name }}"
+
 permissions:
   contents: read
 concurrency:
@@ -32,7 +29,6 @@ concurrency:
 
 jobs:
   ime-guard:
-    if: inputs.source_run_id == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +40,6 @@ jobs:
         run: python -c "import json; c=json.load(open('.github/ime-guard.json')); assert c['engine_ref']=='main' and c['engine_version']=='v0.2.39'; print('engine pin OK:', c['engine_repo'], c['engine_ref'])"
 
   android:
-    if: inputs.source_run_id == ''
     needs: ime-guard
     runs-on: ubuntu-latest
     steps:
@@ -123,7 +118,6 @@ jobs:
         with: { name: QPlayer-android, path: out/* }
 
   windows-portable:
-    if: inputs.source_run_id == ''
     needs: ime-guard
     runs-on: windows-latest
     steps:
@@ -199,7 +193,6 @@ jobs:
           path: desktop-host/target/QPlayer-windows-x64-portable.zip
 
   bundle:
-    if: inputs.source_run_id == ''
     # One artifact with both packages, so a single download is enough.
     needs: [android, windows-portable]
     runs-on: ubuntu-latest
@@ -213,48 +206,3 @@ jobs:
         with:
           name: QPlayer-local-build
           path: dist/*
-
-  release:
-    # Publish only when explicitly requested. With source_run_id set, this
-    # reuses an existing artifact and skips every build job.
-    if: always() && (inputs.publish || github.event_name == 'push')
-    needs: [bundle]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: QPlayer-local-build
-          path: dist
-          run-id: ${{ inputs.source_run_id || github.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Prepare release notes
-        env:
-          VERSION: ${{ inputs.version || github.ref_name }}
-        run: |
-          cat > release-notes.md <<'EOF'
-          QPlayer $VERSION (master)
-
-          Built from branch master, based on upstream v2.1.1.
-
-          - Windows: JVM portable zip (JDK 21 + jlink + jpackage), no `data` directory.
-          - Android: `perf` variant, signed with the repository signing key.
-          - Included: Windows IME reproduction, local-playlist device sync,
-            search source filter, upstream features from v2.1.1.
-
-          Platform playlists keep syncing through their own music-platform accounts;
-          device sync here only merges LOCAL playlists (one-way sender -> receiver).
-          EOF
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ inputs.version || github.ref_name }}
-        run: |
-          set -euo pipefail
-          gh release create "$VERSION" dist/* \
-            --title "QPlayer $VERSION" \
-            --notes-file release-notes.md
-          echo "Published: https://github.com/$GITHUB_REPOSITORY/releases/tag/$VERSION"
