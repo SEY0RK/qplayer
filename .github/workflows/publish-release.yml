@@ -1,0 +1,164 @@
+name: 发布已验收的构建到 Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: '已验证通过的构建运行编号（Actions 运行页网址 /actions/runs/ 后面的数字）'
+        required: true
+        type: string
+      note:
+        description: '本次改动中文一句话（显示在 Release 标题）'
+        required: true
+        type: string
+      notes:
+        description: '补充说明（可选：详细改了什么、已知问题）'
+        required: false
+        default: ''
+        type: string
+      tag:
+        description: '版本标签（可留空；留空自动用今天日期 vYYYY.MM.DD，同一天第二次自动加 -2）'
+        required: false
+        default: ''
+        type: string
+
+run-name: "发布已验收构建 #${{ inputs.run_id }} · ${{ inputs.note }}"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: 检查构建运行是否成功
+        shell: bash
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::运行编号必须是纯数字，现在是：$RUN_ID"
+            exit 1
+          fi
+          INFO=$(gh run view "$RUN_ID" --repo "$REPO" --json status,conclusion,workflowName,headSha,displayTitle)
+          STATUS=$(echo "$INFO" | jq -r .status)
+          CONCLUSION=$(echo "$INFO" | jq -r .conclusion)
+          WORKFLOW=$(echo "$INFO" | jq -r .workflowName)
+          if [ "$STATUS" != "completed" ] || [ "$CONCLUSION" != "success" ]; then
+            echo "::error::运行 #$RUN_ID 还没成功（status=$STATUS, conclusion=$CONCLUSION），不能发布。"
+            exit 1
+          fi
+          case "$WORKFLOW" in
+            *QPlayer*|*release*) ;;
+            *)
+              echo "::error::运行 #$RUN_ID 不是 QPlayer 构建（workflow=$WORKFLOW），请确认运行编号。"
+              exit 1
+              ;;
+          esac
+          BUILD_SHA=$(echo "$INFO" | jq -r .headSha)
+          BUILD_TITLE=$(echo "$INFO" | jq -r .displayTitle)
+          echo "BUILD_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
+          echo "BUILD_TITLE=$BUILD_TITLE" >> "$GITHUB_ENV"
+          echo "检查通过：$WORKFLOW / $CONCLUSION / $BUILD_TITLE"
+      - name: 下载该次构建的安装包
+        shell: bash
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist release
+          ART_JSON=$(gh api "/repos/$REPO/actions/runs/$RUN_ID/artifacts")
+          ART_ID=$(echo "$ART_JSON" | jq -r '.artifacts[] | select(.expired == false and .name == "QPlayer-local-build") | .id' | head -1)
+          if [ -z "$ART_ID" ]; then
+            ART_ID=$(echo "$ART_JSON" | jq -r '.artifacts[] | select(.expired == false) | .id' | head -1)
+          fi
+          test -n "$ART_ID" || { echo "::error::运行 #$RUN_ID 里没有未过期的构建产物"; exit 1; }
+          echo "下载产物 ID=$ART_ID"
+          curl -fL --retry 5 --retry-delay 5 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/artifacts/$ART_ID/zip" -o artifact.zip
+          unzip -o artifact.zip -d dist
+          find dist -type f -exec cp {} release/ \;
+          ls -lh release
+      - name: 确定版本标签
+        shell: bash
+        env:
+          TAG_IN: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TAG_IN" ]; then
+            if ! [[ "$TAG_IN" =~ ^v[0-9]{4}[.][0-9]{2}[.][0-9]{2}(-[0-9]+)?$ ]]; then
+              echo "::error::标签格式不对：$TAG_IN。请用 v2026.12.23 或 v2026.12.23-2 这种格式，或留空自动生成。"
+              exit 1
+            fi
+            TAG="$TAG_IN"
+          else
+            TAG="v$(TZ=Asia/Shanghai date +%Y.%m.%d)"
+          fi
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            if [ -n "$TAG_IN" ]; then
+              echo "::error::标签 $TAG 已经发过 Release，请换一个（同一天第二次用 -2、-3）。"
+              exit 1
+            fi
+            BASE="$TAG"
+            N=2
+            while gh release view "${BASE}-${N}" --repo "$REPO" >/dev/null 2>&1; do
+              N=$((N + 1))
+            done
+            TAG="${BASE}-${N}"
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "本次将发布到标签：$TAG"
+      - name: 生成中文 Release 说明
+        shell: bash
+        env:
+          NOTE: ${{ inputs.note }}
+          NOTES: ${{ inputs.notes }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          PREV_TAG=$(gh release list --repo "$REPO" --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName' 2>/dev/null || true)
+          if [ "$PREV_TAG" = "null" ] || [ "$PREV_TAG" = "[]" ]; then PREV_TAG=""; fi
+          {
+            echo "## 本次改动"
+            echo ""
+            echo "$NOTE"
+            echo ""
+            if [ -n "$NOTES" ]; then echo "$NOTES"; echo ""; fi
+            echo "## 下载哪个"
+            echo ""
+            for f in release/*; do echo "- \`$(basename "$f")\`"; done
+            echo ""
+            echo "## 安装说明"
+            echo ""
+            echo "- Android：安装 \`QPlayer-android-perf.apk\`（perf 版，签名与之前构建一致）。"
+            echo "- Windows：解压 \`QPlayer-windows-x64-portable.zip\` 即用，不带 \`data\` 目录。"
+            echo "- Windows 端需要人声分离时，把 \`onnxruntime.dll\` 和 \`vocal_removal_native.dll\` 放到程序目录。"
+            echo "- 平台歌单仍走各自平台账号；设备同步只合并本地歌单（单向）。"
+            echo ""
+            echo "## 验证信息"
+            echo ""
+            echo "- 来源构建：Actions 运行 #$RUN_ID（https://github.com/$REPO/actions/runs/$RUN_ID）"
+            echo "- 构建标题：$BUILD_TITLE"
+            echo "- 代码提交：https://github.com/$REPO/commit/$BUILD_SHA"
+            echo "- 文件校验："
+            for f in release/*; do echo "  - \`$(basename "$f")\`：\`$(sha256sum "$f" | awk '{print $1}')\`"; done
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              echo "## 与上一版的完整对比"
+              echo ""
+              echo "https://github.com/$REPO/compare/${PREV_TAG}...$TAG"
+            fi
+          } > release-notes.md
+          cat release-notes.md
+      - name: 发布到 Release
+        shell: bash
+        env:
+          NOTE: ${{ inputs.note }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" release/* --repo "$REPO" --title "$TAG · $NOTE" --notes-file release-notes.md --latest
+          echo "发布完成：https://github.com/$REPO/releases/tag/$TAG"
