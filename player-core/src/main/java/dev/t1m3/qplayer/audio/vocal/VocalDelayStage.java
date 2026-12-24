@@ -66,6 +66,8 @@ public final class VocalDelayStage {
     private boolean primed;
     /** 0 = emitting dry, 1 = emitting separated; ramps over XFADE_FRAMES. */
     private float sepBlend;
+    /** Smoothed slider position so dragging produces a continuous gain change, not block steps. */
+    private float curSlider = 0.5f;
 
     // ---- diagnostics ------------------------------------------------------
     private long starvedBlocks;
@@ -292,9 +294,9 @@ public final class VocalDelayStage {
         StreamingSeparator eng = engine;
         boolean sepPossible = enabled && eng != null && eng.isReady();
 
-        float s = slider;
-        float dg = s <= 0.5f ? 1f : 2f * (1f - s);
-        float vg = 2f * s - 1f;
+        float targetSlider = slider;
+        int rampFrames = Math.max(1, Math.min(frames, XFADE_FRAMES));
+        float startSlider = curSlider;
         float step = 1f / XFADE_FRAMES;
 
         StreamingSeparator.Segment cur = null;
@@ -302,6 +304,9 @@ public final class VocalDelayStage {
         long starvedAt = -1;
 
         for (int f = 0; f < frames; f++) {
+            float s = f < rampFrames ? startSlider + (targetSlider - startSlider) * ((float) f / rampFrames) : targetSlider;
+            float dg = s <= 0.5f ? 1f : 2f * (1f - s);
+            float vg = 2f * s - 1f;
             long pos = outputCursor + f;
             if (cur == null || pos < cur.startFrame || pos >= cur.endFrame()) {
                 cur = findSegmentAt(pos);
@@ -334,6 +339,8 @@ public final class VocalDelayStage {
                 out[base + c] = (short) v;
             }
         }
+
+        curSlider = targetSlider;
 
         if (sepPossible && starvedFrames > 0) {
             starvedBlocks++;

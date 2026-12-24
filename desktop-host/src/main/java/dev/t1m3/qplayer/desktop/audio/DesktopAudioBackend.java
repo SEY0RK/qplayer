@@ -59,6 +59,10 @@ public final class DesktopAudioBackend implements AudioBackend {
     private static final int NUM_BUFFERS = 48;
     private static final int PRIME_BUFFERS = 16;
     private static final int CHUNK_BYTES = 16 * 1024;
+    /** When the vocal stage is engaged, keep the OpenAL queue small so slider / switch changes
+     *  reach the speaker quickly (controls modify newly processed PCM, not already queued buffers). */
+    private static final int VOCAL_CHUNK_BYTES = 8192;      // ~46 ms stereo 44.1 kHz
+    private static final int VOCAL_QUEUE_TARGET = 6;        // ~280 ms of queued audio
     private static final long DEVICE_CHECK_NANOS = 400_000_000L;
 
     private final AtomicBoolean playing = new AtomicBoolean(false);
@@ -588,8 +592,9 @@ public final class DesktopAudioBackend implements AudioBackend {
         idleBuffers.clear();
         framesSinceBase = 0L;
         for (int b : buffers) idleBuffers.addLast(b);
+        int primeTarget = (vocalStage != null && vocalStage.isEngaged()) ? VOCAL_QUEUE_TARGET : PRIME_BUFFERS;
         int primed = 0;
-        while (primed < PRIME_BUFFERS && !idleBuffers.isEmpty()) {
+        while (primed < primeTarget && !idleBuffers.isEmpty()) {
             int b = idleBuffers.peekFirst();
             int f = decodeInto(pcm, b);
             if (f < 0) return true;
@@ -604,7 +609,9 @@ public final class DesktopAudioBackend implements AudioBackend {
 
     /** @return false when the decoder hit a real EOF. */
     private boolean fillIdleBuffers(PcmSource pcm) throws Exception {
+        boolean vocalEngaged = vocalStage != null && vocalStage.isEngaged();
         while (!idleBuffers.isEmpty()) {
+            if (vocalEngaged && alGetSourcei(sourceId, AL_BUFFERS_QUEUED) >= VOCAL_QUEUE_TARGET) return true;
             int buf = idleBuffers.peekFirst();
             int f = decodeInto(pcm, buf);
             if (f < 0) return true;
@@ -635,7 +642,7 @@ public final class DesktopAudioBackend implements AudioBackend {
             return got / frameBytes;
         }
 
-        int targetOutFrames = CHUNK_BYTES / frameBytes;
+        int targetOutFrames = VOCAL_CHUNK_BYTES / frameBytes;
         // Priming may discard several chunks (the delay window fills before the first
         // real frame is emitted), so keep decoding until the stage is primed or the
         // source needs to wait for the network / reached EOF.
@@ -902,8 +909,9 @@ public final class DesktopAudioBackend implements AudioBackend {
             return;
         }
         int ch = channels;
-        int maxFrames = Math.min(drainScratch.length / ch, CHUNK_BYTES / (ch * 2));
+        int maxFrames = Math.min(drainScratch.length / ch, VOCAL_CHUNK_BYTES / (ch * 2));
         while (!idleBuffers.isEmpty()) {
+            if (alGetSourcei(sourceId, AL_BUFFERS_QUEUED) >= VOCAL_QUEUE_TARGET) return;
             int frames = stage.drain(drainScratch, maxFrames);
             if (frames <= 0) {
                 stageTailPending = false;
