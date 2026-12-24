@@ -14,10 +14,12 @@ Run from the repository root. Stdlib only.
 """
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
-REF = "main"
+REF = "bc72c165bd0dd86949751a6ad5de54ff5c2f0575"  # pinned so upstream changes cannot break the Windows build
 RAW = "https://raw.githubusercontent.com/joh9911/Transpose/%s/" % REF
 ORT_VERSION = "1.21.0"
 ORT_ZIP = "onnxruntime-win-x64-%s.zip" % ORT_VERSION
@@ -49,17 +51,26 @@ MODEL_MIN = 29_000_000
 
 def fetch(url, dst, minimum=1):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "qplayer-desktop"})
-    with urllib.request.urlopen(req, timeout=300) as r, open(dst, "wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-    size = os.path.getsize(dst)
-    if size < minimum:
-        raise RuntimeError("too small: %s (%d < %d)" % (dst, size, minimum))
-    print("ok %10d  %s" % (size, dst))
+    last = None
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "qplayer-desktop"})
+            with urllib.request.urlopen(req, timeout=300) as r, open(dst, "wb") as f:
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            size = os.path.getsize(dst)
+            if size < minimum:
+                raise RuntimeError("too small: %s (%d < %d)" % (dst, size, minimum))
+            print("ok %10d  %s" % (size, dst))
+            return
+        except Exception as e:
+            last = e
+            print("  fetch attempt %d failed: %s" % (attempt + 1, e))
+            time.sleep(2 + attempt * 3)
+    raise RuntimeError("fetch failed after retries: %s (%s)" % (url, last))
 
 
 def patch_for_windows(path):
@@ -116,6 +127,17 @@ constexpr float kInt16ToFloat''', 1)
         status = api->CreateSession(env, wideModelPath.c_str(), options, &session);
 #else
         status = api->CreateSession(env, modelPath, options, &session);
+#endif''', 1)
+
+    anchor_prof = 'status = api->EnableProfiling(options, profilePrefix);'
+    if anchor_prof not in src:
+        raise RuntimeError('EnableProfiling anchor not found')
+    src = src.replace(anchor_prof, '''#ifdef _WIN32
+            // EnableProfiling also takes ORTCHAR_T* (wchar_t on Windows).
+            const std::wstring wideProfilePrefix = qplayerUtf8ToWide(profilePrefix);
+            status = api->EnableProfiling(options, wideProfilePrefix.c_str());
+#else
+            status = api->EnableProfiling(options, profilePrefix);
 #endif''', 1)
 
     open(path, 'w', encoding='utf-8', newline='\n').write(src)
