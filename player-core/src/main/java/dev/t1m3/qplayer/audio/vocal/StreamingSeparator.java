@@ -1,8 +1,7 @@
-package dev.t1m3.qplayer.android.vocal;
-
-import android.util.Log;
+package dev.t1m3.qplayer.audio.vocal;
 
 import com.example.media.audio.VocalRemovalProcessor;
+import dev.t1m3.qplayer.util.Logger;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -99,7 +98,7 @@ public final class StreamingSeparator {
 
         stftHandle = VocalRemovalProcessor.initStft(SAMPLE_RATE, N_FFT, HOP, DIM_F);
         modelHandle = VocalRemovalProcessor.initMdxModel(modelPath, 4, DIM_F, MODEL_CHANNELS);
-        Log.i(TAG, "init stft=" + stftHandle + " model=" + modelHandle + " ch=" + channels);
+        Logger.info("vocal: init stft=" + stftHandle + " model=" + modelHandle + " ch=" + channels);
     }
 
     private static ByteBuffer alloc(int floats) {
@@ -130,8 +129,7 @@ public final class StreamingSeparator {
             // consumes it), so keep the log quiet: first few, then every 200th.
             overrunEvents++;
             if (overrunEvents <= 3 || overrunEvents % 200 == 0) {
-                Log.w(TAG, "input overrun #" + overrunEvents + " dropped "
-                        + (drop / channels) + " frames");
+                Logger.warn("vocal: input overrun #" + overrunEvents + " dropped " + (drop / channels) + " frames");
             }
         }
         int contiguous = Math.min(need, cap - inWrite);
@@ -176,10 +174,7 @@ public final class StreamingSeparator {
         totalInferenceNanos += elapsed;
         lastInferenceNanos = elapsed;
         if (elapsed > maxInferenceNanos) maxInferenceNanos = elapsed;
-        Log.i(TAG, "SEG start=" + segStart + " frames=" + INTERVAL_FRAMES
-                + " inferMs=" + (elapsed / 1_000_000)
-                + " avgMs=" + (totalInferenceNanos / blocksProduced / 1_000_000)
-                + " maxMs=" + (maxInferenceNanos / 1_000_000));
+        Logger.info("vocal: SEG start=" + segStart + " frames=" + INTERVAL_FRAMES + " inferMs=" + (elapsed / 1_000_000) + " avgMs=" + (totalInferenceNanos / blocksProduced / 1_000_000) + " maxMs=" + (maxInferenceNanos / 1_000_000));
         return new Segment(segStart, INTERVAL_FRAMES, out);
     }
 
@@ -203,7 +198,25 @@ public final class StreamingSeparator {
         long t0 = System.nanoTime();
         boolean ok = runWindow();
         long dt = System.nanoTime() - t0;
-        Log.i(TAG, "CALIB " + (dt / 1_000_000) + "ms ok=" + ok);
+        Logger.info("vocal: CALIB " + (dt / 1_000_000) + "ms ok=" + ok);
+        return ok ? dt : -1L;
+    }
+
+    /**
+     * Time one full pass on a SILENT window using this engine's own buffers,
+     * without touching the input ring. Used by the desktop first-use delay
+     * measurement: timing runs on the playback engine itself (no second ONNX
+     * session competing for CPU) and inference cost is content-independent.
+     *
+     * @return elapsed nanoseconds, or -1 on failure
+     */
+    public long calibrateSilenceOnce() {
+        if (!isReady()) return -1L;
+        java.util.Arrays.fill(dryChunk, (byte) 0);
+        long t0 = System.nanoTime();
+        boolean ok = runPipeline();
+        long dt = System.nanoTime() - t0;
+        Logger.info("vocal: SILENCE_CALIB " + (dt / 1_000_000) + "ms ok=" + ok);
         return ok ? dt : -1L;
     }
 
@@ -224,21 +237,26 @@ public final class StreamingSeparator {
             dryChunk[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
         }
 
+        return runPipeline();
+    }
+
+    /** Run STFT -> MDX -> ISTFT over {@code dryChunk}, leaving the result in {@code intervalBytes}. */
+    private boolean runPipeline() {
         pcmChunk.clear();
         pcmChunk.put(dryChunk, 0, CHUNK_FRAMES * bytesPerFrame).flip();
 
         int frames = VocalRemovalProcessor.computeStft(
                 stftHandle, pcmChunk, CHUNK_FRAMES, stftReal, stftImag, channels);
-        if (frames <= 0) { Log.w(TAG, "stft " + frames); return false; }
+        if (frames <= 0) { Logger.warn("vocal: stft " + frames); return false; }
         if (!VocalRemovalProcessor.packMdx(stftHandle, stftReal, stftImag, modelIn, frames)) {
-            Log.w(TAG, "pack failed"); return false;
+            Logger.warn("vocal: pack failed"); return false;
         }
         if (!VocalRemovalProcessor.runMdx(modelHandle, modelIn, modelOut, frames)) {
-            Log.w(TAG, "run failed"); return false;
+            Logger.warn("vocal: run failed"); return false;
         }
         if (!VocalRemovalProcessor.unpackMdx(
                 stftHandle, modelOut, istftReal, istftImag, frames, channels)) {
-            Log.w(TAG, "unpack failed"); return false;
+            Logger.warn("vocal: unpack failed"); return false;
         }
 
         // Pure vocal side; the playback layer derives the mix so it can cross-fade
@@ -247,7 +265,7 @@ public final class StreamingSeparator {
                 stftHandle, istftReal, istftImag, dryChunk, intervalBytes, frames, channels,
                 EXTRACT_OFFSET, INTERVAL_FRAMES, EXTRACT_OFFSET * bytesPerFrame,
                 1f, 1f, true, false, true);
-        if (got != INTERVAL_FRAMES) { Log.w(TAG, "istft " + got); return false; }
+        if (got != INTERVAL_FRAMES) { Logger.warn("vocal: istft " + got); return false; }
         return true;
     }
 
@@ -281,13 +299,13 @@ public final class StreamingSeparator {
         inRead = (inRead + drop) % inRing.length;
         inSize -= drop;
         inBaseFrame += frames;
-        Log.i(TAG, "skipTo " + targetBaseFrame + " (advanced " + frames + " frames)");
+        Logger.info("vocal: skipTo " + targetBaseFrame + " (advanced " + frames + " frames)");
     }
 
     public void reset() {
         inRead = inWrite = inSize = 0;
         inBaseFrame = 0;
-        Log.i(TAG, "reset");
+        Logger.info("vocal: reset");
     }
 
     public void close() {

@@ -14,10 +14,12 @@ Run from the repository root. Stdlib only.
 """
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
-REF = "main"
+REF = "7aab494985204969b90e29e5ffa0868dfd0009cc"  # pinned so upstream changes cannot break the Windows build
 RAW = "https://raw.githubusercontent.com/joh9911/Transpose/%s/" % REF
 ORT_VERSION = "1.21.0"
 ORT_ZIP = "onnxruntime-win-x64-%s.zip" % ORT_VERSION
@@ -41,20 +43,34 @@ FILES = [
      NATIVE + "/third_party/onnxruntime/headers/onnxruntime_c_api.h", 100_000),
 ]
 
+# Model weights shipped inside the Windows portable package (app/vocal/).
+MODEL_SRC = "media/src/main/assets/vocal_separation_core.bin"
+MODEL_DST = NATIVE + "/vocal_separation_core.bin"
+MODEL_MIN = 29_000_000
+
 
 def fetch(url, dst, minimum=1):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "qplayer-desktop"})
-    with urllib.request.urlopen(req, timeout=300) as r, open(dst, "wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-    size = os.path.getsize(dst)
-    if size < minimum:
-        raise RuntimeError("too small: %s (%d < %d)" % (dst, size, minimum))
-    print("ok %10d  %s" % (size, dst))
+    last = None
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "qplayer-desktop"})
+            with urllib.request.urlopen(req, timeout=300) as r, open(dst, "wb") as f:
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            size = os.path.getsize(dst)
+            if size < minimum:
+                raise RuntimeError("too small: %s (%d < %d)" % (dst, size, minimum))
+            print("ok %10d  %s" % (size, dst))
+            return
+        except Exception as e:
+            last = e
+            print("  fetch attempt %d failed: %s" % (attempt + 1, e))
+            time.sleep(2 + attempt * 3)
+    raise RuntimeError("fetch failed after retries: %s (%s)" % (url, last))
 
 
 def patch_for_windows(path):
@@ -113,6 +129,16 @@ constexpr float kInt16ToFloat''', 1)
         status = api->CreateSession(env, modelPath, options, &session);
 #endif''', 1)
 
+    anchor_prof = 'status = api->EnableProfiling(options, profilePrefix);'
+    if anchor_prof in src:
+        src = src.replace(anchor_prof, '''#ifdef _WIN32
+            // EnableProfiling also takes ORTCHAR_T* (wchar_t on Windows).
+            const std::wstring wideProfilePrefix = qplayerUtf8ToWide(profilePrefix);
+            status = api->EnableProfiling(options, wideProfilePrefix.c_str());
+#else
+            status = api->EnableProfiling(options, profilePrefix);
+#endif''', 1)
+
     open(path, 'w', encoding='utf-8', newline='\n').write(src)
     print('patched for windows:', path)
 
@@ -123,6 +149,12 @@ def main():
         fetch(RAW + src, dst, minimum)
 
     patch_for_windows(NATIVE + "/VocalRemovalNative.cpp")
+
+    if os.path.isfile(MODEL_DST) and os.path.getsize(MODEL_DST) >= MODEL_MIN:
+        print("model already present, skipping:", MODEL_DST)
+    else:
+        print("fetch", MODEL_SRC)
+        fetch(RAW + MODEL_SRC, MODEL_DST, MODEL_MIN)
 
     ort_dir = NATIVE + "/ort"
     marker = ort_dir + "/include/onnxruntime_c_api.h"
@@ -150,7 +182,8 @@ def main():
 
     for required in (ort_dir + "/include/onnxruntime_c_api.h",
                      ort_dir + "/lib/onnxruntime.lib",
-                     ort_dir + "/lib/onnxruntime.dll"):
+                     ort_dir + "/lib/onnxruntime.dll",
+                     MODEL_DST):
         if not os.path.isfile(required):
             raise RuntimeError("missing after unpack: " + required)
     print("ORT layout OK")

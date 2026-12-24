@@ -10,5 +10,6 @@ Files in this branch have been modified. Local functionality includes, but is no
 - Android `perf` variant labelled "QPlayer 本地版" with an explicit signing config and certificate-fingerprint assertion.
 - Desktop packaging on the JDK 21 + jlink + jpackage JVM portable route (upstream ships a GraalVM native build).
 - IME guard with baseline hashes, and a manual-only upstream sync policy.
+- Windows vocal separation: fixed-delay streaming stage with first-use delay measurement (`VocalDelayStage` / `PcmResampler`), reusing the GPL-3.0 Transpose native library and model bundled under `app/vocal/`.
 
 Upstream `LICENSE.md` and all `NOTICE` files are retained. This fork is not affiliated with or endorsed by TIMER-err.

@@ -12,9 +12,11 @@ Run from repository root in CI. Uses urllib only (stdlib).
 """
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 
-REF = "main"
+REF = "7aab494985204969b90e29e5ffa0868dfd0009cc"  # pinned so upstream changes cannot break the build
 RAW = "https://raw.githubusercontent.com/joh9911/Transpose/%s/" % REF
 APP = "android-shell/app/src/main"
 
@@ -43,18 +45,27 @@ EXPECTED_MIN = {
 def download(src, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     url = RAW + src
-    req = urllib.request.Request(url, headers={"User-Agent": "qplayer-spike"})
-    with urllib.request.urlopen(req, timeout=180) as r, open(dst, "wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-    size = os.path.getsize(dst)
     minimum = EXPECTED_MIN.get(dst, 1)
-    if size < minimum:
-        raise RuntimeError("too small: %s (%d < %d)" % (dst, size, minimum))
-    print("ok %8d  %s" % (size, dst))
+    last = None
+    for attempt in range(6):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "qplayer-spike"})
+            with urllib.request.urlopen(req, timeout=180) as r, open(dst, "wb") as f:
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            size = os.path.getsize(dst)
+            if size < minimum:
+                raise RuntimeError("too small: %s (%d < %d)" % (dst, size, minimum))
+            print("ok %8d  %s" % (size, dst))
+            return
+        except Exception as e:
+            last = e
+            print("  download attempt %d failed: %s" % (attempt + 1, e))
+            time.sleep(3 + attempt * 4)
+    raise RuntimeError("download failed after retries: %s (%s)" % (url, last))
 
 
 def main():
