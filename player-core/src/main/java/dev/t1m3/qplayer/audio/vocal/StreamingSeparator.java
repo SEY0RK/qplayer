@@ -303,8 +303,13 @@ public final class StreamingSeparator {
     }
 
     public void reset() {
+        resetAt(0L);
+    }
+
+    /** Clear input ring and set the source frame index that subsequent fed frames start at. */
+    public void resetAt(long baseFrame) {
         inRead = inWrite = inSize = 0;
-        inBaseFrame = 0;
+        inBaseFrame = baseFrame;
         Logger.info("vocal: reset");
     }
 
