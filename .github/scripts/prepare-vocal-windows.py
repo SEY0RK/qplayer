@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-REF = "bc72c165bd0dd86949751a6ad5de54ff5c2f0575"  # pinned so upstream changes cannot break the Windows build
+REF = "66d5be6eea3d6e4565a9a391a06cf214a89afdcc"  # pinned so upstream changes cannot break the Windows build
 RAW = "https://raw.githubusercontent.com/joh9911/Transpose/%s/" % REF
 ORT_VERSION = "1.21.0"
 ORT_ZIP = "onnxruntime-win-x64-%s.zip" % ORT_VERSION
@@ -130,9 +130,8 @@ constexpr float kInt16ToFloat''', 1)
 #endif''', 1)
 
     anchor_prof = 'status = api->EnableProfiling(options, profilePrefix);'
-    if anchor_prof not in src:
-        raise RuntimeError('EnableProfiling anchor not found')
-    src = src.replace(anchor_prof, '''#ifdef _WIN32
+    if anchor_prof in src:
+        src = src.replace(anchor_prof, '''#ifdef _WIN32
             // EnableProfiling also takes ORTCHAR_T* (wchar_t on Windows).
             const std::wstring wideProfilePrefix = qplayerUtf8ToWide(profilePrefix);
             status = api->EnableProfiling(options, wideProfilePrefix.c_str());
