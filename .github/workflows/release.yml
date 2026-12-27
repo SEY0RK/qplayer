@@ -138,10 +138,6 @@ jobs:
           if (!(Test-Path "$app/qplayer.exe" -PathType Leaf)) { throw '未找到原生程序 qplayer.exe' }
           $dist = (New-Item -ItemType Directory -Path dist -Force).FullName
           $stem = "QPlayer-$env:QPLAYER_VERSION-windows-x64"
-      - name: 打包人声分离运行时到安装包
-        shell: pwsh
-        run: |
-          $app = 'desktopApp/build/compose/binaries/main/graalvm-app/QPlayer'
           $vocal = Join-Path $app 'app\vocal'
           New-Item -ItemType Directory -Path $vocal -Force | Out-Null
           $native = 'desktopApp/native/vocal'
