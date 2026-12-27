@@ -3,7 +3,14 @@ package dev.t1m3.qplayer.kmp.audio;
 import dev.t1m3.qplayer.audio.AudioBackend;
 import dev.t1m3.qplayer.util.Logger;
 
+import com.example.media.audio.VocalRemovalProcessor;
+import dev.t1m3.qplayer.audio.vocal.StreamingSeparator;
+import dev.t1m3.qplayer.audio.vocal.VocalDelayStage;
+import dev.t1m3.qplayer.store.AppDirs;
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -29,6 +36,12 @@ public final class MiniaudioAudioBackend implements AudioBackend {
     private static final int RING_CHUNKS = 48;
     private static final int PRIME_CHUNKS = 16;
     private static final int CHUNK_BYTES = 16 * 1024;
+    /** Low-latency queue used while vocal separation is available. */
+    private static final int VOCAL_CHUNK_BYTES = 8 * 1024;
+    private static final int VOCAL_RING_CHUNKS = 6;
+    private static final int VOCAL_PRIME_CHUNKS = 2;
+    private static final String VOCAL_CONFIG_NAME = "vocal-delay.json";
+    private static final String KEY_DELAY_MS = "delay_ms_v1";
     private static final long DEVICE_RETRY_NANOS = 400_000_000L;
 
     private final AtomicBoolean playing = new AtomicBoolean(false);
@@ -69,8 +82,24 @@ public final class MiniaudioAudioBackend implements AudioBackend {
     /** One reopen-failure warning per outage; cleared by the next successful reopen. */
     private boolean reopenFailureLogged;
     private int seenReroutes;
-    private final byte[] stagingChunk = new byte[CHUNK_BYTES];
+    private byte[] stagingChunk;
     private long seekBaseMs = 0L;
+
+    // ---- vocal separation (fixed-delay stage) ----
+    private VocalDelayStage vocalStage;
+    private File vocalConfigFile;
+    private boolean vocalAvailable;
+    private boolean vocalMeasureRequested;
+    private int sourceSampleRate = 44100;
+    private PcmResampler resampler;
+    private byte[] vocalOutBytes = new byte[VOCAL_CHUNK_BYTES];
+    private short[] pcmShortIn = new short[VOCAL_CHUNK_BYTES];
+    private short[] pcmShortOut = new short[VOCAL_CHUNK_BYTES];
+    private int prerollFramesRemaining;
+    private volatile boolean vocalOn;
+    private volatile boolean vocalFailed;
+    private volatile int vocalMixPercent = 50;
+    private volatile int vocalDelayMs = VocalDelayStage.DEFAULT_DELAY_MS;
     private volatile String cachePendingPath;
     private volatile String cacheCompletePath;
 
@@ -81,6 +110,8 @@ public final class MiniaudioAudioBackend implements AudioBackend {
     /** @param nullOutput play into miniaudio's silent null device (tests) */
     MiniaudioAudioBackend(boolean nullOutput) {
         this.nullOutput = nullOutput;
+        initVocal();
+        stagingChunk = new byte[chunkBytes()];
     }
 
     @Override
@@ -321,6 +352,7 @@ public final class MiniaudioAudioBackend implements AudioBackend {
             channels = Math.max(1, Math.min(2, pcm.channels()));
             durationMs = pcm.durationMs();
             ensureOutput();
+            configureVocalForTrack();
 
             seekBaseMs = startMs > 0 ? pcm.seek(startMs) : 0L;
             long tPrime0 = System.currentTimeMillis();
@@ -349,7 +381,16 @@ public final class MiniaudioAudioBackend implements AudioBackend {
                 long seek = seekTargetMs.getAndSet(-1L);
                 if (seek >= 0L || outputNeedsReprime) {
                     // A reopened device starts empty; resume from the last published position.
-                    seekBaseMs = pcm.seek(seek >= 0L ? seek : positionMs);
+                    configureVocalForTrack();
+                    long target = seek >= 0L ? seek : positionMs;
+                    if (measureVocalIfNeeded(pcm)) {
+                        outputNeedsReprime = false;
+                        startPending = true;
+                        draining = false;
+                        continue;
+                    }
+                    long preRollMs = vocalPreRollMs(target);
+                    seekBaseMs = pcm.seek(Math.max(0L, target - preRollMs)) + preRollMs;
                     draining = !primeFromCurrent(pcm);
                     outputNeedsReprime = false;
                     startPending = true;
@@ -382,7 +423,8 @@ public final class MiniaudioAudioBackend implements AudioBackend {
                     pcm = switched;
                     draining = false;
                 }
-                if (draining && output.queuedFrames() == 0) {
+                if (draining && output.queuedFrames() == 0
+                        && (vocalStage == null || !vocalStage.isEngaged())) {
                     publishPosition(openRevision);
                     return true; // natural end of track
                 }
@@ -441,7 +483,7 @@ public final class MiniaudioAudioBackend implements AudioBackend {
         long liveDl = feedLive.downloadedBytes();
         boolean starving = queuedChunks <= 3;
 
-        if (completeReady && feedMode != 1 && starving && !pcm.hasBuffered(CHUNK_BYTES / 4)) {
+        if (completeReady && feedMode != 1 && starving && !pcm.hasBuffered(chunkBytes() / 4)) {
             return switchToCache(pcm, completePath, true, now, "complete cache");
         }
         if (feedMode == 1 && completeReady && feedCache != null) {
@@ -507,13 +549,18 @@ public final class MiniaudioAudioBackend implements AudioBackend {
 
     private int framesPerChunk() {
         int frameBytes = channels * 2;
-        return CHUNK_BYTES / frameBytes;
+        return chunkBytes() / frameBytes;
     }
 
     /** Open the device for the current format unless it already matches. */
     private void ensureOutput() {
+        if (vocalAvailable) {
+            sourceSampleRate = sampleRate;
+            sampleRate = VocalDelayStage.SAMPLE_RATE;
+            resampler = null;
+        }
         if (outputLost || output.matches(sampleRate, channels)) return;
-        if (output.open(sampleRate, channels, RING_CHUNKS * framesPerChunk())) {
+        if (output.open(sampleRate, channels, ringChunks() * framesPerChunk())) {
             seenReroutes = output.reroutes();
             Logger.info("audio: opened output {} ({} Hz, {} ch)", output.describe(), sampleRate, channels);
         } else {
@@ -538,7 +585,7 @@ public final class MiniaudioAudioBackend implements AudioBackend {
         if (!outputLost) return true;
         long now = System.nanoTime();
         if (now - nextReopenNanos < 0) return false;
-        if (!output.open(sampleRate, channels, RING_CHUNKS * framesPerChunk())) {
+        if (!output.open(sampleRate, channels, ringChunks() * framesPerChunk())) {
             nextReopenNanos = now + DEVICE_RETRY_NANOS;
             if (!reopenFailureLogged) {
                 reopenFailureLogged = true;
@@ -565,7 +612,7 @@ public final class MiniaudioAudioBackend implements AudioBackend {
      *  an empty, temporarily starved ring remains eligible for refill. */
     private boolean primeFromCurrent(PcmSource pcm) throws Exception {
         output.flush();
-        for (int chunk = 0; chunk < PRIME_CHUNKS; chunk++) {
+        for (int chunk = 0; chunk < primeChunks(); chunk++) {
             int frames = decodeChunk(pcm);
             if (frames < 0) return true;
             if (frames == 0) return false;
@@ -587,7 +634,74 @@ public final class MiniaudioAudioBackend implements AudioBackend {
      *  download has not caught up yet (caller must retry, not treat as end of track). */
     private int decodeChunk(PcmSource pcm) throws Exception {
         int frameBytes = channels * 2;
-        int want = CHUNK_BYTES - (CHUNK_BYTES % frameBytes);
+        VocalDelayStage stage = vocalStage;
+        if (stage != null && stage.isEngaged()) {
+            int targetOutFrames = VOCAL_CHUNK_BYTES / frameBytes;
+            for (int guard = 0; guard < 128; guard++) {
+                int srcRate = sourceSampleRate;
+                int inFramesWanted = srcRate == 44100
+                        ? targetOutFrames
+                        : (int) Math.ceil(targetOutFrames * (double) srcRate / 44100.0) + 2;
+                int wantBytes = inFramesWanted * frameBytes;
+                if (stagingChunk.length < wantBytes) stagingChunk = new byte[wantBytes];
+                int bufferedBytes = Math.max(frameBytes, wantBytes / 4);
+                if (!pcm.hasBuffered(bufferedBytes)) return -1;
+                int got = 0;
+                boolean eof = false;
+                while (got < wantBytes) {
+                    int r = pcm.read(stagingChunk, got, wantBytes - got);
+                    if (r < 0) { eof = true; break; }
+                    if (r == 0) break;
+                    got += r;
+                }
+                got -= got % frameBytes;
+                if (got <= 0) return eof ? 0 : -1;
+                int framesIn = got / frameBytes;
+                int samplesIn = framesIn * channels;
+                if (pcmShortIn.length < samplesIn) pcmShortIn = new short[samplesIn];
+                for (int i = 0; i < samplesIn; i++) {
+                    int lo = stagingChunk[i * 2] & 0xFF;
+                    int hi = stagingChunk[i * 2 + 1] & 0xFF;
+                    pcmShortIn[i] = (short) (lo | (hi << 8));
+                }
+                int framesOut;
+                short[] outShorts;
+                if (srcRate == 44100) {
+                    framesOut = framesIn;
+                    outShorts = pcmShortIn;
+                } else {
+                    if (resampler == null) resampler = new PcmResampler(srcRate, 44100, channels);
+                    int maxOut = targetOutFrames + 8;
+                    if (pcmShortOut.length < maxOut * channels) pcmShortOut = new short[maxOut * channels];
+                    framesOut = resampler.process(pcmShortIn, framesIn, pcmShortOut, maxOut);
+                    outShorts = pcmShortOut;
+                }
+                if (prerollFramesRemaining > 0) {
+                    int take = (int) Math.min((long) framesOut, prerollFramesRemaining);
+                    stage.feedPreroll(outShorts, take);
+                    prerollFramesRemaining -= take;
+                    if (take >= framesOut) continue;
+                    int rem = framesOut - take;
+                    System.arraycopy(outShorts, take * channels, outShorts, 0, rem * channels);
+                    framesOut = rem;
+                }
+                if (framesOut <= 0) continue;
+                stage.process(outShorts, framesOut);
+                if (!stage.isPrimed()) continue;
+                if (output.freeFrames() < framesOut) return -1;
+                int outSamples = framesOut * channels;
+                if (vocalOutBytes.length < outSamples * 2) vocalOutBytes = new byte[outSamples * 2];
+                for (int i = 0; i < outSamples; i++) {
+                    short v = outShorts[i];
+                    vocalOutBytes[i * 2] = (byte) (v & 0xFF);
+                    vocalOutBytes[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
+                }
+                return output.write(vocalOutBytes, 0, framesOut);
+            }
+            return -1;
+        }
+        int want = chunkBytes() - (chunkBytes() % frameBytes);
+        if (stagingChunk.length < want) stagingChunk = new byte[want];
         if (output.freeFrames() < want / frameBytes) return -1;
         int bufferedBytes = Math.max(frameBytes, want / 4);
         int got = 0;
@@ -602,6 +716,179 @@ public final class MiniaudioAudioBackend implements AudioBackend {
         got -= got % frameBytes;
         if (got <= 0) return eof ? 0 : -1;
         return output.write(stagingChunk, 0, got / frameBytes);
+    }
+
+
+    // ---- vocal separation helpers -----------------------------------------
+
+    private int chunkBytes() { return vocalAvailable ? VOCAL_CHUNK_BYTES : CHUNK_BYTES; }
+    private int ringChunks() { return vocalAvailable ? VOCAL_RING_CHUNKS : RING_CHUNKS; }
+    private int primeChunks() { return vocalAvailable ? VOCAL_PRIME_CHUNKS : PRIME_CHUNKS; }
+
+    private long vocalPreRollMs(long target) {
+        VocalDelayStage stage = vocalStage;
+        prerollFramesRemaining = 0;
+        if (stage == null || !stage.isEngaged() || target < 200 || sourceSampleRate != 44100) return 0L;
+        prerollFramesRemaining = StreamingSeparator.EXTRACT_OFFSET;
+        return StreamingSeparator.EXTRACT_OFFSET * 1000L / StreamingSeparator.SAMPLE_RATE;
+    }
+
+    public boolean supportsVocalMix() { return vocalAvailable; }
+
+    public void setVocalOn(boolean on) {
+        vocalOn = on;
+        vocalFailed = false;
+        VocalDelayStage stage = vocalStage;
+        if (stage != null && !stage.hasPreset()) vocalMeasureRequested = true;
+    }
+
+    public void setVocalMix(int percent) {
+        vocalMixPercent = Math.max(0, Math.min(100, percent));
+        VocalDelayStage stage = vocalStage;
+        if (stage != null) stage.setSlider(vocalMixPercent / 100f);
+    }
+
+    public int vocalState() {
+        if (!vocalAvailable) return -1;
+        if (!vocalOn) return 0;
+        if (vocalFailed) return 4;
+        VocalDelayStage stage = vocalStage;
+        if (stage == null) return 0;
+        if (!stage.hasPreset()) return 1;
+        if (!stage.isPrimed()) return 2;
+        return 3;
+    }
+
+    public int vocalDelayMs() { return vocalDelayMs; }
+
+    private void initVocal() {
+        File dir = resolveVocalDir();
+        if (dir == null) {
+            Logger.info("vocal: runtime directory not found; feature disabled");
+            return;
+        }
+        File model = new File(dir, "vocal_separation_core.bin");
+        if (!model.isFile() || model.length() < 1_000_000L) {
+            Logger.warn("vocal: model missing at " + model);
+            return;
+        }
+        if (!VocalRemovalProcessor.ensureLoaded(dir)) {
+            Logger.warn("vocal: native library load failed from " + dir);
+            return;
+        }
+        vocalConfigFile = AppDirs.configFile(VOCAL_CONFIG_NAME).toFile();
+        VocalDelayStage stage = new VocalDelayStage(model.getAbsolutePath());
+        int saved = readSavedDelay();
+        if (saved > 0) {
+            stage.setPresetDelayMs(saved);
+            vocalDelayMs = stage.delayMs();
+        }
+        vocalStage = stage;
+        vocalAvailable = true;
+        Logger.info("vocal: runtime ready at " + dir + " (preset=" + saved + "ms)");
+        if (saved > 0) {
+            Thread preload = new Thread(() -> {
+                try { stage.prewarm(2); } catch (Throwable t) { Logger.warn("vocal: preload failed: " + t); }
+            }, "qplayer-vocal-preload");
+            preload.setDaemon(true);
+            preload.start();
+        }
+    }
+
+    private static File resolveVocalDir() {
+        String prop = System.getProperty("qplayer.vocal.dir", "").trim();
+        if (!prop.isEmpty()) {
+            File d = new File(prop);
+            if (d.isDirectory()) return d;
+        }
+        File[] candidates = new File[] {
+            new File("app/vocal"),
+            new File("vocal"),
+            new File("kmp/desktopApp/native/vocal"),
+        };
+        for (File d : candidates) {
+            if (d.isDirectory() && new File(d, "vocal_separation_core.bin").isFile()) return d;
+        }
+        return null;
+    }
+
+    private int readSavedDelay() {
+        try {
+            File f = vocalConfigFile;
+            if (f == null || !f.isFile()) return 0;
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            int idx = text.indexOf(KEY_DELAY_MS);
+            if (idx < 0) return 0;
+            int colon = text.indexOf(':', idx + KEY_DELAY_MS.length());
+            if (colon < 0) return 0;
+            int p = colon + 1;
+            while (p < text.length() && !Character.isDigit(text.charAt(p))) p++;
+            int end = p;
+            while (end < text.length() && Character.isDigit(text.charAt(end))) end++;
+            if (end == p) return 0;
+            int ms = Integer.parseInt(text.substring(p, end));
+            if (ms >= VocalDelayStage.MIN_DELAY_MS && ms <= VocalDelayStage.MAX_DELAY_MS) return ms;
+        } catch (Throwable t) { Logger.warn("vocal: read delay config failed: " + t); }
+        return 0;
+    }
+
+    private void saveDelay(int ms) {
+        try {
+            File f = vocalConfigFile;
+            if (f == null) return;
+            File parent = f.getParentFile();
+            if (parent != null) parent.mkdirs();
+            Files.write(f.toPath(), ("{\"" + KEY_DELAY_MS + "\":" + ms + "}").getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable t) { Logger.warn("vocal: save delay config failed: " + t); }
+    }
+
+    private void configureVocalForTrack() {
+        VocalDelayStage stage = vocalStage;
+        if (stage == null) return;
+        stage.configure(channels);
+        stage.setSlider(vocalMixPercent / 100f);
+        stage.setEnabled(vocalOn && stage.isEngaged());
+        if (stage.isEngaged() && !stage.ensureEngine()) {
+            Logger.warn("vocal: engine unavailable; falling back to original PCM");
+            stage.clearEngagement();
+            vocalFailed = true;
+        }
+    }
+
+    /** First-use delay measurement: three silent passes on this engine, then fix D. */
+    private boolean measureVocalIfNeeded(PcmSource pcm) {
+        VocalDelayStage stage = vocalStage;
+        if (stage == null || !vocalMeasureRequested) return false;
+        vocalMeasureRequested = false;
+        if (stage.hasPreset()) return false;
+        long resumeMs = Math.max(0L, positionMs);
+        Logger.info("vocal: first-use measurement at " + resumeMs + "ms");
+        stage.configure(channels);
+        stage.setSlider(vocalMixPercent / 100f);
+        stage.flush();
+        stage.setEnabled(true);
+        int measured = stage.measureDelayMs();
+        boolean ok = measured > 0 && stage.isEngineReady();
+        if (ok) {
+            saveDelay(measured);
+            stage.setPresetDelayMs(measured);
+            vocalDelayMs = stage.delayMs();
+            vocalFailed = false;
+            Logger.info("vocal: first-use delay fixed at " + measured + "ms (saved)");
+        } else {
+            vocalFailed = true;
+            stage.setEnabled(false);
+            stage.clearEngagement();
+            Logger.warn("vocal: measurement failed; staying on original PCM");
+        }
+        long preRollMs = vocalPreRollMs(Math.max(0L, resumeMs));
+        seekBaseMs = pcm.seek(Math.max(0L, resumeMs - preRollMs)) + preRollMs;
+        try {
+            return primeFromCurrent(pcm);
+        } catch (Exception e) {
+            Logger.warn("vocal: measurement reprime failed: " + e);
+            return false;
+        }
     }
 
     private void publishPosition(long expectedRevision) {
