@@ -65,6 +65,20 @@ jobs:
           msystem: MSYS
           install: make nasm diffutils
 
+      - name: 校验并修复 MSYS2 的 make
+        shell: pwsh
+        run: |
+          $msys = 'C:\msys64'
+          $bash = Join-Path $msys 'usr\bin\bash.exe'
+          & $bash -lc 'ls -l /usr/bin/make* 2>&1; command -v make || true; /usr/bin/make --version 2>&1 || true'
+          if (!(Test-Path -LiteralPath (Join-Path $msys 'usr\bin\make.exe'))) {
+            Write-Host 'MSYS2 make.exe 不存在，尝试通过 pacman 安装'
+            & $bash -lc 'pacman -Sy --noconfirm make'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $msys 'usr\bin\make.exe'))) { throw 'MSYS2 的 make 仍不可用' }
+          "QPLAYER_MSYS2_ROOT=$msys" >> $env:GITHUB_ENV
+
       - name: 安装 WebView2 开发包
         shell: pwsh
         run: |
@@ -90,6 +104,7 @@ jobs:
         shell: pwsh
         env:
           QPLAYER_JAVA21_HOME: ${{ steps.jdk.outputs.path }}
+          QPLAYER_MSYS2_ROOT: C:\msys64
         run: |
           .\gradlew.bat --no-daemon --console=plain '-Dorg.gradle.java.installations.fromEnv=QPLAYER_JAVA21_HOME' `
             "-Pqplayer.version=$env:QPLAYER_VERSION" :desktopApp:createGraalvmNativeDistributable
