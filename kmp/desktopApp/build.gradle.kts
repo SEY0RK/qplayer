@@ -158,6 +158,11 @@ nucleus.application {
             // Classes that touch natives or start threads must not run at build time.
             "--initialize-at-run-time=com.sun.jna,org.mozilla.javascript,dev.t1m3.qplayer",
         )
+        // 本地改动：Windows 原生程序必须内嵌自家原版图标，不能落回默认 Kotlin 图标。
+        if (System.getProperty("os.name").lowercase().contains("windows")) {
+            buildArgs.add("-H:Icon=" + rootProject.layout.projectDirectory
+                .file("desktopApp/src/main/resources/tray/qplayer.ico").asFile.absolutePath)
+        }
         if (macOs) {
             // Write the runpath and omit local symbols when linking. Rewriting
             // __LINKEDIT in the packaged binary can fail after the SDK patch.
