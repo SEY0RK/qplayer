@@ -100,6 +100,31 @@ jobs:
           if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw '未找到 Inno Setup 6 编译器' }
           "QPLAYER_ISCC=$iscc" >> $env:GITHUB_ENV
 
+      - name: 缓存人声分离 ONNX 运行时与模型
+        uses: actions/cache@v4
+        with:
+          path: |
+            kmp/desktopApp/native/vocal/ort
+            kmp/desktopApp/native/vocal/vocal_separation_core.bin
+          key: vocal-win-x64-ort-1.21.0-model-v1
+
+      - name: 下载人声分离原生源码与模型
+        working-directory: .
+        run: python .github/scripts/prepare-vocal-windows.py
+
+      - name: 编译人声分离 DLL
+        working-directory: .
+        shell: pwsh
+        run: |
+          $native = 'kmp/desktopApp/native/vocal'
+          cmake -S $native -B "$native/build" -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DORT_DIR="$env:GITHUB_WORKSPACE/$native/ort"
+          if ($LASTEXITCODE -ne 0) { throw '人声分离 CMake 配置失败' }
+          cmake --build "$native/build"
+          if ($LASTEXITCODE -ne 0) { throw '人声分离 DLL 编译失败' }
+          Get-ChildItem "$native/build" -Filter *.dll | Select-Object Name, Length | Format-Table -AutoSize
+
       - name: 构建 Windows 原生程序与安装包
         shell: pwsh
         env:
@@ -113,6 +138,22 @@ jobs:
           if (!(Test-Path "$app/qplayer.exe" -PathType Leaf)) { throw '未找到原生程序 qplayer.exe' }
           $dist = (New-Item -ItemType Directory -Path dist -Force).FullName
           $stem = "QPlayer-$env:QPLAYER_VERSION-windows-x64"
+      - name: 打包人声分离运行时到安装包
+        shell: pwsh
+        run: |
+          $app = 'desktopApp/build/compose/binaries/main/graalvm-app/QPlayer'
+          $vocal = Join-Path $app 'app\vocal'
+          New-Item -ItemType Directory -Path $vocal -Force | Out-Null
+          $native = 'desktopApp/native/vocal'
+          $dll = Join-Path $native 'build\vocal_removal_native.dll'
+          $ort = Join-Path $native 'ort\lib\onnxruntime.dll'
+          $model = Join-Path $native 'vocal_separation_core.bin'
+          foreach ($f in @($dll, $ort, $model)) {
+            if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw "缺少人声分离运行时文件: $f" }
+            Copy-Item -LiteralPath $f -Destination $vocal -Force
+          }
+          Get-ChildItem $vocal | Select-Object Name, Length | Format-Table -AutoSize
+
           Compress-Archive -Path $app -DestinationPath "$dist/$stem-portable.zip" -CompressionLevel Fastest
           & $env:QPLAYER_ISCC "/DAppVersion=$env:QPLAYER_VERSION" "/O$dist" "/F$stem-setup" 'desktopApp/windows/qplayer.iss'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
