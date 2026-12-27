@@ -1,1 +1,14 @@
-IyBRUGxheWVyIOaOiOadg+ivtOaYjgoK5pys6aG555uu5pW05L2T5LulICoqR05VIEdlbmVyYWwgUHVibGljIExpY2Vuc2UgdjMuMCDmiJbmm7Tpq5jniYjmnKzvvIhHUEwtMy4wLW9yLWxhdGVy77yJKiog5o6I5p2D44CCCgrlrozmlbTorrjlj6/or4HmlofmnKzvvJpodHRwczovL3d3dy5nbnUub3JnL2xpY2Vuc2VzL2dwbC0zLjAudHh0CgrmnKzpobnnm67nmoTkurrlo7DliIbnprvlip/og73lpI3nlKjkuoYgR1BMLTMuMCDmjojmnYPnmoQgVHJhbnNwb3NlIOmhueebruS7o+eggeS4juaooeWeiwrvvIjmupDnoIHlm7rlrprlnKggMTEtMjIg5Li75bmy5o+Q5LqkIGA3YWFiNDk0YO+8ie+8jOW5tumaj+WuieijheWMheWIhuWPkSBPTk5YIFJ1bnRpbWUg5Yqo5oCB5bqT44CCCuWboOatpOacrOmhueebruaMiSBHUEwtMy4wKyDliIblj5HvvIzogIzkuI3mmK8gQXBhY2hlLTIuMOOAggoK56ys5LiJ5pa557uE5Lu255qE6K645Y+v5LiO5rqQ56CB6I635Y+W5pa55byP6KeB5ZCE5qih5Z2X6ZqP6ZmE55qEIE5PVElDRSDmlofku7bvvJsK5qGM6Z2i54mI5L2/55So55qEIEZGbXBlZyDlupPorrjlj6/kuLogTEdQTCAyLjEg5oiW5pu06auY54mI5pys44CCCgrmnKzpobnnm67mmK8gYFRJTUVSLWVyci9xcGxheWVyYCDnmoTkuKrkurrpnZ7lrpjmlrkgZm9ya++8jOS4juS4iua4uOaXoOmatuWxnuaIluiDjOS5puWFs+ezu+OAggo=
+# QPlayer 授权说明
+
+本项目整体以 **GNU General Public License v3.0 或更高版本（GPL-3.0-or-later）** 授权。
+
+完整许可证文本：https://www.gnu.org/licenses/gpl-3.0.txt
+
+本项目的人声分离功能复用了 GPL-3.0 授权的 Transpose 项目代码与模型
+（源码固定在 11-22 主干提交 `7aab494`），并随安装包分发 ONNX Runtime 动态库。
+因此本项目按 GPL-3.0+ 分发，而不是 Apache-2.0。
+
+第三方组件的许可与源码获取方式见各模块随附的 NOTICE 文件；
+桌面版使用的 FFmpeg 库许可为 LGPL 2.1 或更高版本。
+
+本项目是 `TIMER-err/qplayer` 的个人非官方 fork，与上游无隶属或背书关系。

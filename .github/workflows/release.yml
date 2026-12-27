@@ -1,1 +1,110 @@
-bmFtZTog5p6E5bu6IFdpbmRvd3Mg5a6J6KOF5YyFCgpvbjoKICB3b3JrZmxvd19kaXNwYXRjaDoKICAgIGlucHV0czoKICAgICAgdmVyc2lvbjoKICAgICAgICBkZXNjcmlwdGlvbjog54mI5pys5qCH6K+G77yI5LuF55So5LqO5paH5Lu25ZCN5LiO5p6E5bu65pGY6KaB77yJCiAgICAgICAgcmVxdWlyZWQ6IGZhbHNlCiAgICAgICAgZGVmYXVsdDogMy4zLjAtdm9jYWwuMQogICAgICAgIHR5cGU6IHN0cmluZwoKcnVuLW5hbWU6IOaehOW7uiBXaW5kb3dzIOWuieijheWMhSDCtyDmnoTlu7rnvJblj7cgJHt7IGdpdGh1Yi5ydW5fbnVtYmVyIH19CgpwZXJtaXNzaW9uczoKICBjb250ZW50czogcmVhZAoKY29uY3VycmVuY3k6CiAgZ3JvdXA6IOaehOW7ui13aW5kb3dzLSR7eyBnaXRodWIucmVmIH19Cgpqb2JzOgogIHdpbmRvd3M6CiAgICBuYW1lOiDmnoTlu7ogV2luZG93cyDkvr/mkLrniYjkuI7lronoo4XnqIvluo8KICAgIHJ1bnMtb246IHdpbmRvd3MtbGF0ZXN0CiAgICB0aW1lb3V0LW1pbnV0ZXM6IDkwCiAgICBkZWZhdWx0czoKICAgICAgcnVuOgogICAgICAgIHdvcmtpbmctZGlyZWN0b3J5OiBrbXAKICAgICAgICBzaGVsbDogYmFzaAogICAgZW52OgogICAgICBRUExBWUVSX1ZFUlNJT046ICR7eyBpbnB1dHMudmVyc2lvbiB8fCAnMy4zLjAtdm9jYWwuMScgfX0KICAgIHN0ZXBzOgogICAgICAtIG5hbWU6IOWPluWHuua6kOeggQogICAgICAgIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAdjUKICAgICAgICB3aXRoOgogICAgICAgICAgc3VibW9kdWxlczogdHJ1ZQogICAgICAgICAgcGVyc2lzdC1jcmVkZW50aWFsczogZmFsc2UKCiAgICAgIC0gaWQ6IGpkawogICAgICAgIG5hbWU6IOWuieijhSBKREsgMjEKICAgICAgICB1c2VzOiBhY3Rpb25zL3NldHVwLWphdmFAdjUKICAgICAgICB3aXRoOgogICAgICAgICAgZGlzdHJpYnV0aW9uOiB0ZW11cmluCiAgICAgICAgICBqYXZhLXZlcnNpb246ICcyMScKCiAgICAgIC0gbmFtZTog5YeG5aSHIEdyYWRsZQogICAgICAgIHVzZXM6IGdyYWRsZS9hY3Rpb25zL3NldHVwLWdyYWRsZUB2NQoKICAgICAgLSBuYW1lOiDlronoo4UgR3JhYWxWTSAyNQogICAgICAgIHVzZXM6IGdyYWFsdm0vc2V0dXAtZ3JhYWx2bUB2MQogICAgICAgIHdpdGg6CiAgICAgICAgICBkaXN0cmlidXRpb246IGdyYWFsdm0tY29tbXVuaXR5CiAgICAgICAgICB2ZXJzaW9uOiAnMjUuNC40LjEuMScKICAgICAgICAgIGphdmEtdmVyc2lvbjogJzI1JwogICAgICAgICAgY2hlY2stZm9yLXVwZGF0ZXM6ICdmYWxzZScKICAgICAgICAgIG5hdGl2ZS1pbWFnZS1qb2ItcmVwb3J0czogJ2ZhbHNlJwoKICAgICAgLSBuYW1lOiDlh4blpIcgV2luZG93cyA2NCDkvY0gQysrIOW3peWFt+mTvgogICAgICAgIHVzZXM6IGlsYW1teS9tc3ZjLWRldi1jbWRAdjEKICAgICAgICB3aXRoOgogICAgICAgICAgYXJjaDogeDY0CgogICAgICAtIG5hbWU6IOWuieijhSBNU1lTMu+8iEZGbXBlZyDmnoTlu7rlt6XlhbfvvIkKICAgICAgICB1c2VzOiBtc3lzMi9zZXR1cC1tc3lzMkB2MgogICAgICAgIHdpdGg6CiAgICAgICAgICBtc3lzdGVtOiBNU1lTCiAgICAgICAgICBpbnN0YWxsOiBtYWtlIG5hc20gZGlmZnV0aWxzCgogICAgICAtIG5hbWU6IOWuieijhSBXZWJWaWV3MiDlvIDlj5HljIUKICAgICAgICBzaGVsbDogcHdzaAogICAgICAgIHJ1bjogfAogICAgICAgICAgJHZlcnNpb24gPSAnMS4wLjI1OTIuNTEnCiAgICAgICAgICAkc2RrUm9vdCA9IEpvaW4tUGF0aCAkZW52OlJVTk5FUl9URU1QICd3ZWJ2aWV3Mi1zZGsnCiAgICAgICAgICBudWdldCBpbnN0YWxsIE1pY3Jvc29mdC5XZWIuV2ViVmlldzIgLVZlcnNpb24gJHZlcnNpb24gLU91dHB1dERpcmVjdG9yeSAkc2RrUm9vdCAtTm9uSW50ZXJhY3RpdmUgLVNvdXJjZSBodHRwczovL2FwaS5udWdldC5vcmcvdjMvaW5kZXguanNvbgogICAgICAgICAgaWYgKCRMQVNURVhJVENPREUgLW5lIDApIHsgZXhpdCAkTEFTVEVYSVRDT0RFIH0KICAgICAgICAgICJXRUJWSUVXMl9TREs9JHNka1Jvb3RcTWljcm9zb2Z0LldlYi5XZWJWaWV3Mi4kdmVyc2lvbiIgPj4gJGVudjpHSVRIVUJfRU5WCiAgICAgICAgICAnQ01BS0VfR0VORVJBVE9SPU5pbmphJyA+PiAkZW52OkdJVEhVQl9FTlYKCiAgICAgIC0gbmFtZTog5a6J6KOFIElubm8gU2V0dXAKICAgICAgICBzaGVsbDogcHdzaAogICAgICAgIHJ1bjogfAogICAgICAgICAgJGlzY2MgPSAiJHtlbnY6UHJvZ3JhbUZpbGVzKHg4Nil9XElubm8gU2V0dXAgNlxJU0NDLmV4ZSIKICAgICAgICAgIGlmICghKFRlc3QtUGF0aCAtTGl0ZXJhbFBhdGggJGlzY2MgLVBhdGhUeXBlIExlYWYpKSB7CiAgICAgICAgICAgIGNob2NvIGluc3RhbGwgaW5ub3NldHVwIC15IC0tbm8tcHJvZ3Jlc3MKICAgICAgICAgICAgaWYgKCRMQVNURVhJVENPREUgLW5lIDApIHsgZXhpdCAkTEFTVEVYSVRDT0RFIH0KICAgICAgICAgIH0KICAgICAgICAgIGlmICghKFRlc3QtUGF0aCAtTGl0ZXJhbFBhdGggJGlzY2MgLVBhdGhUeXBlIExlYWYpKSB7IHRocm93ICfmnKrmib7liLAgSW5ubyBTZXR1cCA2IOe8luivkeWZqCcgfQogICAgICAgICAgIlFQTEFZRVJfSVNDQz0kaXNjYyIgPj4gJGVudjpHSVRIVUJfRU5WCgogICAgICAtIG5hbWU6IOaehOW7uiBXaW5kb3dzIOWOn+eUn+eoi+W6j+S4juWuieijheWMhQogICAgICAgIHNoZWxsOiBwd3NoCiAgICAgICAgZW52OgogICAgICAgICAgUVBMQVlFUl9KQVZBMjFfSE9NRTogJHt7IHN0ZXBzLmpkay5vdXRwdXRzLnBhdGggfX0KICAgICAgICBydW46IHwKICAgICAgICAgIC5cZ3JhZGxldy5iYXQgLS1uby1kYWVtb24gLS1jb25zb2xlPXBsYWluICctRG9yZy5ncmFkbGUuamF2YS5pbnN0YWxsYXRpb25zLmZyb21FbnY9UVBMQVlFUl9KQVZBMjFfSE9NRScgYAogICAgICAgICAgICAiLVBxcGxheWVyLnZlcnNpb249JGVudjpRUExBWUVSX1ZFUlNJT04iIDpkZXNrdG9wQXBwOmNyZWF0ZUdyYWFsdm1OYXRpdmVEaXN0cmlidXRhYmxlCiAgICAgICAgICBpZiAoJExBU1RFWElUQ09ERSAtbmUgMCkgeyBleGl0ICRMQVNURVhJVENPREUgfQogICAgICAgICAgJGFwcCA9ICdkZXNrdG9wQXBwL2J1aWxkL2NvbXBvc2UvYmluYXJpZXMvbWFpbi9ncmFhbHZtLWFwcC9RUGxheWVyJwogICAgICAgICAgaWYgKCEoVGVzdC1QYXRoICIkYXBwL3FwbGF5ZXIuZXhlIiAtUGF0aFR5cGUgTGVhZikpIHsgdGhyb3cgJ+acquaJvuWIsOWOn+eUn+eoi+W6jyBxcGxheWVyLmV4ZScgfQogICAgICAgICAgJGRpc3QgPSAoTmV3LUl0ZW0gLUl0ZW1UeXBlIERpcmVjdG9yeSAtUGF0aCBkaXN0IC1Gb3JjZSkuRnVsbE5hbWUKICAgICAgICAgICRzdGVtID0gIlFQbGF5ZXItJGVudjpRUExBWUVSX1ZFUlNJT04td2luZG93cy14NjQiCiAgICAgICAgICBDb21wcmVzcy1BcmNoaXZlIC1QYXRoICRhcHAgLURlc3RpbmF0aW9uUGF0aCAiJGRpc3QvJHN0ZW0tcG9ydGFibGUuemlwIiAtQ29tcHJlc3Npb25MZXZlbCBGYXN0ZXN0CiAgICAgICAgICAmICRlbnY6UVBMQVlFUl9JU0NDICIvREFwcFZlcnNpb249JGVudjpRUExBWUVSX1ZFUlNJT04iICIvTyRkaXN0IiAiL0Ykc3RlbS1zZXR1cCIgJ2Rlc2t0b3BBcHAvd2luZG93cy9xcGxheWVyLmlzcycKICAgICAgICAgIGlmICgkTEFTVEVYSVRDT0RFIC1uZSAwKSB7IGV4aXQgJExBU1RFWElUQ09ERSB9CgogICAgICAtIG5hbWU6IOS4iuS8oOaehOW7uuaIkOWTgeS+m+WunuacuumqjOivgQogICAgICAgIHVzZXM6IGFjdGlvbnMvdXBsb2FkLWFydGlmYWN0QHY2CiAgICAgICAgd2l0aDoKICAgICAgICAgIG5hbWU6IFFQbGF5ZXItV2luZG93c+S+v+aQuueJiC0ke3sgaW5wdXRzLnZlcnNpb24gfHwgJzMuMy4wLXZvY2FsLjEnIH19LeaehOW7uiR7eyBnaXRodWIucnVuX251bWJlciB9fQogICAgICAgICAgcGF0aDoga21wL2Rpc3QvKgogICAgICAgICAgaWYtbm8tZmlsZXMtZm91bmQ6IGVycm9yCg==
+name: 构建 Windows 安装包
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本标识（仅用于文件名与构建摘要）
+        required: false
+        default: 3.3.0-vocal.1
+        type: string
+
+run-name: 构建 Windows 安装包 · 构建编号 ${{ github.run_number }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 构建-windows-${{ github.ref }}
+
+jobs:
+  windows:
+    name: 构建 Windows 便携版与安装程序
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: kmp
+        shell: bash
+    env:
+      QPLAYER_VERSION: ${{ inputs.version || '3.3.0-vocal.1' }}
+    steps:
+      - name: 取出源码
+        uses: actions/checkout@v5
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - id: jdk
+        name: 安装 JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 准备 Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: 安装 GraalVM 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          distribution: graalvm-community
+          version: '25.4.4.1.1'
+          java-version: '25'
+          check-for-updates: 'false'
+          native-image-job-reports: 'false'
+
+      - name: 准备 Windows 64 位 C++ 工具链
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: 安装 MSYS2（FFmpeg 构建工具）
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          install: make nasm diffutils
+
+      - name: 安装 WebView2 开发包
+        shell: pwsh
+        run: |
+          $version = '1.0.2592.51'
+          $sdkRoot = Join-Path $env:RUNNER_TEMP 'webview2-sdk'
+          nuget install Microsoft.Web.WebView2 -Version $version -OutputDirectory $sdkRoot -NonInteractive -Source https://api.nuget.org/v3/index.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "WEBVIEW2_SDK=$sdkRoot\Microsoft.Web.WebView2.$version" >> $env:GITHUB_ENV
+          'CMAKE_GENERATOR=Ninja' >> $env:GITHUB_ENV
+
+      - name: 安装 Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw '未找到 Inno Setup 6 编译器' }
+          "QPLAYER_ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: 构建 Windows 原生程序与安装包
+        shell: pwsh
+        env:
+          QPLAYER_JAVA21_HOME: ${{ steps.jdk.outputs.path }}
+        run: |
+          .\gradlew.bat --no-daemon --console=plain '-Dorg.gradle.java.installations.fromEnv=QPLAYER_JAVA21_HOME' `
+            "-Pqplayer.version=$env:QPLAYER_VERSION" :desktopApp:createGraalvmNativeDistributable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = 'desktopApp/build/compose/binaries/main/graalvm-app/QPlayer'
+          if (!(Test-Path "$app/qplayer.exe" -PathType Leaf)) { throw '未找到原生程序 qplayer.exe' }
+          $dist = (New-Item -ItemType Directory -Path dist -Force).FullName
+          $stem = "QPlayer-$env:QPLAYER_VERSION-windows-x64"
+          Compress-Archive -Path $app -DestinationPath "$dist/$stem-portable.zip" -CompressionLevel Fastest
+          & $env:QPLAYER_ISCC "/DAppVersion=$env:QPLAYER_VERSION" "/O$dist" "/F$stem-setup" 'desktopApp/windows/qplayer.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 上传构建成品供实机验证
+        uses: actions/upload-artifact@v6
+        with:
+          name: QPlayer-Windows便携版-${{ inputs.version || '3.3.0-vocal.1' }}-构建${{ github.run_number }}
+          path: kmp/dist/*
+          if-no-files-found: error
