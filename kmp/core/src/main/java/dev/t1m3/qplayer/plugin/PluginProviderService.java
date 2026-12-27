@@ -778,7 +778,10 @@ public final class PluginProviderService {
         descriptor.trial = Boolean.TRUE.equals(object.get("trial"));
         descriptor.cacheable = !Boolean.FALSE.equals(object.get("cacheable"));
         Object rendition = object.get("renditionId");
-        if (rendition != null) descriptor.renditionId = qualify(provider, MediaKind.SONG, rendition);
+        // 本地改动：空串 renditionId 与「没给」同等对待，避免裸插件触发 song.id is empty
+        if (rendition != null && !optionalString(rendition).isEmpty()) {
+            descriptor.renditionId = qualify(provider, MediaKind.SONG, rendition);
+        }
         return descriptor;
     }
 
