@@ -881,9 +881,9 @@ public final class MiniaudioAudioBackend implements AudioBackend {
             stage.clearEngagement();
             Logger.warn("vocal: measurement failed; staying on original PCM");
         }
-        long preRollMs = vocalPreRollMs(Math.max(0L, resumeMs));
-        seekBaseMs = pcm.seek(Math.max(0L, resumeMs - preRollMs)) + preRollMs;
         try {
+            long preRollMs = vocalPreRollMs(Math.max(0L, resumeMs));
+            seekBaseMs = pcm.seek(Math.max(0L, resumeMs - preRollMs)) + preRollMs;
             return primeFromCurrent(pcm);
         } catch (Exception e) {
             Logger.warn("vocal: measurement reprime failed: " + e);
