@@ -61,6 +61,7 @@ import dev.t1m3.qplayer.app.QPlayerApp
 import dev.t1m3.qplayer.app.QPlayerTheme
 import dev.t1m3.qplayer.app.bridge.Insets
 import dev.t1m3.qplayer.app.bridge.PlayerBridge
+import dev.t1m3.qplayer.app.bridge.VocalBridge
 import dev.t1m3.qplayer.app.components.LocalMiuixMenuVisibility
 import dev.t1m3.qplayer.app.design.Ui
 import dev.t1m3.qplayer.app.player.LyricMotion
@@ -142,7 +143,8 @@ fun main(args: Array<String>) {
     LyricFontHost.install(SkiaLyricFontHost())
 
     val reader = DesktopMetadataReader()
-    val controller = PlayerController(MiniaudioAudioBackend(), reader)
+    val audioBackend = MiniaudioAudioBackend()
+    val controller = PlayerController(audioBackend, reader)
     controller.setHostPlatform("desktop")
     controller.setCurrentVersion(version)
     controller.setColorExtractor(DesktopColorExtractor)
@@ -172,6 +174,13 @@ fun main(args: Array<String>) {
         }
     }
     val desktopLyricHost = DesktopLyricHost(restorePlayer = restorePlayer)
+    val vocalBridge = object : VocalBridge {
+        override val supported: Boolean get() = audioBackend.supportsVocalMix()
+        override fun state(): Int = audioBackend.vocalState()
+        override fun delayMs(): Int = audioBackend.vocalDelayMs()
+        override fun setOn(on: Boolean) = audioBackend.setVocalOn(on)
+        override fun setMix(percent: Int) = audioBackend.setVocalMix(percent)
+    }
     val bridge = ControllerBridge(
         controller,
         settings,
@@ -180,6 +189,7 @@ fun main(args: Array<String>) {
         host = hostServices,
         hostWindow = hostWindow,
         desktopLyricHost = desktopLyricHost,
+        vocalBridge = vocalBridge,
     )
     val temperaScene = DesktopTemperaScene(bridge)
 

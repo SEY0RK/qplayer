@@ -17,6 +17,7 @@ import dev.t1m3.qplayer.app.bridge.SearchBridge
 import dev.t1m3.qplayer.app.bridge.SettingsBridge
 import dev.t1m3.qplayer.app.bridge.SongActionsBridge
 import dev.t1m3.qplayer.app.bridge.SystemBridge
+import dev.t1m3.qplayer.app.bridge.VocalBridge
 import dev.t1m3.qplayer.bridge.ControllerLock
 import dev.t1m3.qplayer.bridge.PlayerController
 import dev.t1m3.qplayer.i18n.I18n
@@ -73,6 +74,7 @@ class ControllerBridge(
     platform: String,
     private val host: HostServices,
     internal val hostWindow: HostWindow? = null,
+    val vocalBridge: VocalBridge? = null,
     desktopLyricHost: HostDesktopLyric? = null,
 ) : PlayerBridge, AutoCloseable {
 
@@ -119,6 +121,7 @@ class ControllerBridge(
     override val system: SystemBridge get() = systemImpl
     override val settings: SettingsBridge get() = settingsImpl
     override val desktopLyric: DesktopLyricBridge? get() = desktopLyricImpl
+    override val vocal: VocalBridge? get() = vocalBridge
 
     // Owner-thread only.
     private var scheduledTick: ScheduledFuture<*>? = null

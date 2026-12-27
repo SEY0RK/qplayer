@@ -28,6 +28,9 @@ interface PlayerBridge {
     /** The desktop floating-lyrics window; null on platforms without one. */
     val desktopLyric: DesktopLyricBridge?
 
+    /** Vocal separation controls; null on platforms without the runtime. */
+    val vocal: VocalBridge? get() = null
+
     /**
      * Localized text for an i18n key from the core's language files, with `{0}`, `{1}`, ...
      * replaced by [args] in order (the core's `I18n.t`).

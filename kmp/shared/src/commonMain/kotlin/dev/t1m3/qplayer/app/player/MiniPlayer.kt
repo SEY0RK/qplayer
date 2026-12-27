@@ -172,6 +172,10 @@ internal fun MiniPlayer(
 
     var volumeOpen by remember { mutableStateOf(false) }
     var volumeAnchorX by remember { mutableFloatStateOf(0f) }
+    var vocalOpen by remember { mutableStateOf(false) }
+    var vocalAnchorX by remember { mutableFloatStateOf(0f) }
+    val vocalBridge = bridge.vocal
+    val vocalSupported = vocalBridge?.supported == true
     var barTop by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableStateOf(0) }
     val transition = LocalLyricTransition.current
@@ -183,7 +187,7 @@ internal fun MiniPlayer(
         val h = miniPlayerHeight(w, liquidGlass)
 
         // The VolumePopup closes when the bar is resized or moves.
-        LaunchedEffect(barWidthPx, barTop) { volumeOpen = false }
+        LaunchedEffect(barWidthPx, barTop) { volumeOpen = false; vocalOpen = false }
 
         Box(
             Modifier
@@ -232,6 +236,19 @@ internal fun MiniPlayer(
             val compactLikePop = rememberPop()
             val compactPlayPop = rememberPop()
             if (!wide) {
+                if (desktopVolume && vocalSupported) {
+                    GlyphIconButton(
+                        icon = if (vocalBridge.state() > 0) "volume_up" else "volume_off",
+                        onClick = { vocalOpen = true },
+                        modifier = Modifier
+                            .offset(clusterX - 40.dp, clusterY + 2.dp)
+                            .miniPlayerFade()
+                            .onGloballyPositioned {
+                                vocalAnchorX = it.positionInWindow().x + it.size.width / 2f
+                            },
+                        contentColor = if (vocalBridge.state() > 0) Ui.colors.accent else Ui.colors.textTertiary,
+                    )
+                }
                 if (desktopVolume) {
                     GlyphIconButton(
                         icon = volumeIcon(settings.appVolume),
@@ -304,6 +321,19 @@ internal fun MiniPlayer(
                     host = host,
                     modifier = Modifier.offset(wideX, 0.dp),
                 )
+                if (desktopVolume && vocalSupported) {
+                    GlyphIconButton(
+                        icon = if (vocalBridge.state() > 0) "volume_up" else "volume_off",
+                        onClick = { vocalOpen = true },
+                        modifier = Modifier
+                            .offset(w - 80.dp - 12.dp - QueueSlot, (h - 40.dp) / 2)
+                            .miniPlayerFade()
+                            .onGloballyPositioned {
+                                vocalAnchorX = it.positionInWindow().x + it.size.width / 2f
+                            },
+                        contentColor = if (vocalBridge.state() > 0) Ui.colors.accent else Ui.colors.textTertiary,
+                    )
+                }
                 if (desktopVolume) {
                     GlyphIconButton(
                         icon = volumeIcon(settings.appVolume),
@@ -355,6 +385,15 @@ internal fun MiniPlayer(
             barTop = barTop,
             onDismiss = { volumeOpen = false },
         )
+        if (vocalSupported && vocalBridge != null) {
+            VocalMixPopup(
+                vocal = vocalBridge,
+                open = vocalOpen,
+                anchorCenterX = vocalAnchorX,
+                barTop = barTop,
+                onDismiss = { vocalOpen = false },
+            )
+        }
     }
 }
 
